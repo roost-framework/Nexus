@@ -31,10 +31,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rescueErrors`, `debugger` and the adapter unwrap it and answer from that connection, so an error response keeps the
   headers, assigns and before-send hooks set by earlier plugs. Code that catches errors around a pipeline itself must
   call `PipelineError.unwrap(_:fallback:)` before matching on the error type. `CancellationError` is not wrapped.
+- `csrfToken(conn:config:)` returns a masked token, the session token XORed with a fresh random pad, as
+  `Plug.CSRFProtection` does. The value differs on every call, so a compressed response no longer leaks the session
+  token (BREACH). `csrfProtection` accepts a masked token or the session token itself, so tokens handed out by earlier
+  versions keep working.
+- **Breaking:** `SessionConfig.init` stops the process when the secret is shorter than 32 bytes. The limit was
+  documented but not checked.
+- **Breaking:** `staticFiles` no longer serves a path with a segment that starts with a dot (`.env`, `.git/config`).
+  It answers 404 without halting, as for a missing file. `.well-known` is still served.
 - Nexus is now released under the MIT License.
 
 ### Fixed
 
+- `staticFiles` and `Connection.sendFile` treat a directory as not found. A request for a directory used to get a 200
+  whose body stream failed.
 - `NexusHummingbirdAdapter` logs an error thrown by the pipeline on the request logger before answering 500. It used to
   drop it silently.
 - `JSONValue.int(_:)` and `intValue()` no longer crash the process on a number outside the `Int` range, such as
