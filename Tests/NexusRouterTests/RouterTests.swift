@@ -93,6 +93,17 @@ struct RouterTests {
         #expect(result.response.status == .methodNotAllowed)
     }
 
+    @Test("405 lists the methods the path accepts in the Allow header")
+    func test_router_methodMismatch_setsAllowHeader() async throws {
+        let router = Router {
+            GET("/users") { conn in conn.respond(status: .ok) }
+            POST("/users") { conn in conn.respond(status: .created) }
+        }
+        let result = try await router.handle(makeConnection(method: .delete, path: "/users"))
+        #expect(result.response.status == .methodNotAllowed)
+        #expect(result.response.headerFields[.allow] == "GET, HEAD, POST")
+    }
+
     @Test("test_router_methodMismatch_haltsConnection")
     func test_router_methodMismatch_haltsConnection() async throws {
         let router = Router {

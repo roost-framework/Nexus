@@ -77,7 +77,7 @@ public struct Router: Sendable, ModulePlug {
         let requestPath = connection.request.path ?? "/"
         let requestMethod = connection.request.method
 
-        var pathMatchedButMethodDidNot = false
+        var allowed: [HTTPRequest.Method] = []
 
         for route in routes {
             if let params = route.pattern.match(requestPath) {
@@ -87,7 +87,7 @@ public struct Router: Sendable, ModulePlug {
                         : connection.mergeParams(params)
                     return try await route.handler(conn)
                 } else {
-                    pathMatchedButMethodDidNot = true
+                    allowed.append(route.method)
                 }
             }
         }
@@ -107,11 +107,18 @@ public struct Router: Sendable, ModulePlug {
             }
         }
 
-        if pathMatchedButMethodDidNot {
-            return connection.respond(
+        if !allowed.isEmpty {
+            // RFC 9110 §15.5.6: a 405 response must list the supported methods.
+            // HEAD is served by any GET route (see the fallback above).
+            if allowed.contains(.get) { allowed.append(.head) }
+            var seen = Set<HTTPRequest.Method>()
+            let methods = allowed.filter { seen.insert($0).inserted }.map(\.rawValue).sorted()
+            var response = connection.respond(
                 status: .methodNotAllowed,
                 body: .string("Method Not Allowed")
             )
+            response.response.headerFields[.allow] = methods.joined(separator: ", ")
+            return response
         }
 
         return connection.respond(status: .notFound, body: .string("Not Found"))
