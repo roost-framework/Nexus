@@ -37,6 +37,10 @@ let package = Package(
             from: "2.0.0"
         ),
         .package(
+            url: "https://github.com/apple/swift-log.git",
+            from: "1.0.0"
+        ),
+        .package(
             url: "https://github.com/apple/swift-nio.git",
             from: "2.77.0"
         ),
@@ -84,6 +88,7 @@ let package = Package(
                 "NexusRouter",
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "HummingbirdWebSocket", package: "hummingbird-websocket"),
+                .product(name: "Logging", package: "swift-log"),
             ]
         ),
 
@@ -130,6 +135,7 @@ let package = Package(
                 .product(name: "HummingbirdTesting", package: "hummingbird"),
                 .product(name: "HummingbirdWebSocket", package: "hummingbird-websocket"),
                 .product(name: "HTTPTypes", package: "swift-http-types"),
+                .product(name: "Logging", package: "swift-log"),
             ]
         ),
         // MARK: Streaming Transport Tests

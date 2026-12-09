@@ -60,7 +60,7 @@ python3 Scripts/build_docs.py
 - **Value-type pipeline** -- `Connection` is a struct; every plug returns a new copy, never mutates in place
 - **Layered targets** -- import only what you need: core pipeline, router DSL, or Hummingbird adapter
 - **Swift 6 strict concurrency** -- `Sendable` throughout; the only `@unchecked Sendable` in core is `JSONValue`, which wraps immutable `JSONSerialization` output
-- **Halt-not-throw contract** -- HTTP errors (4xx/5xx) halt the pipeline; only infrastructure failures throw
+- **Halt-first error contract** -- plugs halt for HTTP errors (4xx/5xx); a thrown `NexusHTTPError` becomes its response, and any other thrown error is logged and answered with a 500
 - **Result-builder router** -- declarative route definitions with scoped middleware, path parameters, wildcards, and sub-router forwarding
 - **Built-in middleware** -- request logging, request IDs, CORS, Basic auth, SSL redirect, sessions, CSRF protection, static file serving
 - **JSON, form, and query param** parsing out of the box
@@ -392,7 +392,8 @@ This is a core design decision (see [ADR-004](Docs/ADR/ADR-004.md)):
 | Scenario | Mechanism | Example |
 |----------|-----------|---------|
 | HTTP rejection (4xx, intentional 5xx) | Set status + body, return `connection.halted()` | 401 Unauthorized, 404 Not Found |
-| Infrastructure failure | `throw` an `Error` | Database unreachable, file I/O timeout |
+| HTTP rejection where halting is awkward | `throw NexusHTTPError` | Invalid JSON body in a handler |
+| Infrastructure failure | `throw` any other `Error` | Database unreachable, file I/O timeout |
 
 ```swift
 // Correct: halt for HTTP errors
@@ -410,7 +411,7 @@ let dbPlug: Plug = { conn in
 }
 ```
 
-The `rescueErrors(_:)` wrapper is available for cases where throwing `NexusHTTPError` is more ergonomic -- it catches those errors and converts them to halted responses.
+Throwing `NexusHTTPError` is available where halting is awkward. The Hummingbird adapter answers it with the error's status and message; any other thrown error is logged on the request logger and answered with a bare 500. Prefer halting inside plugs: a thrown error is answered from the connection as it entered the pipeline, so headers and before-send hooks added by earlier plugs (a session cookie, a request ID) are lost.
 
 ## Usage Guide
 
@@ -842,7 +843,7 @@ GET("/form") { conn in
 
 ### Error Rescue
 
-`NexusHTTPError` can be thrown for convenience when the halt pattern is too verbose. Wrap your pipeline with `rescueErrors(_:)` to catch them:
+`NexusHTTPError` can be thrown for convenience when the halt pattern is too verbose. The Hummingbird adapter converts it for you; wrap a pipeline with `rescueErrors(_:)` when you run it without the adapter, in tests for example:
 
 ```swift
 GET("/users/:id") { conn in
@@ -856,7 +857,7 @@ GET("/users/:id") { conn in
 let app = rescueErrors(pipeline([logger, router.callAsFunction]))
 ```
 
-`rescueErrors` catches `NexusHTTPError` and converts it to a halted response. Non-`NexusHTTPError` errors propagate to the server adapter's generic 500 handler.
+`rescueErrors` catches `NexusHTTPError` and converts it to a halted response. Other errors propagate to the server adapter, which logs them and responds with a generic 500.
 
 ### Lifecycle Hooks
 
@@ -1075,7 +1076,7 @@ The adapter:
 3. Runs the plug pipeline
 4. Calls `runBeforeSend()` for lifecycle hooks
 5. Converts the resulting `Connection` back to a Hummingbird `Response`
-6. Catches thrown errors and returns a generic 500
+6. Answers a thrown `NexusHTTPError` with its status and message; logs any other thrown error and returns a generic 500
 
 ## Built-in Plugs
 

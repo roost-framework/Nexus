@@ -1,6 +1,7 @@
 import Foundation
 import Hummingbird
 import HummingbirdCore
+import Logging
 import NIOCore
 import Nexus
 
@@ -28,8 +29,13 @@ import Nexus
 /// - **Halted connections** (HTTP-level rejections): The adapter reads
 ///   `connection.response` and `connection.responseBody` and returns them
 ///   as a Hummingbird `Response`.
-/// - **Thrown errors** (infrastructure failures): The adapter catches the
-///   error and returns a generic `500 Internal Server Error`.
+/// - **Thrown `NexusHTTPError`**: The adapter responds with the error's
+///   status and message, as ``Nexus/rescueErrors(_:)`` does. The response is
+///   built from the connection as it entered the pipeline, so headers and
+///   before-send hooks added before the throw are not applied.
+/// - **Any other thrown error** (infrastructure failure): The adapter logs it
+///   at error level on the request logger and returns a bare
+///   `500 Internal Server Error`.
 public struct NexusHummingbirdAdapter: Sendable {
 
     private let plug: Plug
@@ -42,7 +48,8 @@ public struct NexusHummingbirdAdapter: Sendable {
     ///   - maxRequestBodySize: Maximum number of bytes to buffer from the
     ///     request body. Defaults to 4 MB (4,194,304 bytes).
     public init(plug: @escaping Plug, maxRequestBodySize: Int = 4_194_304) {
-        self.plug = plug
+        // A thrown NexusHTTPError is an intentional HTTP response (ADR-004).
+        self.plug = rescueErrors(plug)
         self.maxRequestBodySize = maxRequestBodySize
     }
 }
@@ -65,7 +72,7 @@ extension NexusHummingbirdAdapter: HTTPResponder {
     ///   - context: The Hummingbird request context.
     /// - Returns: A Hummingbird `Response` built from the pipeline result.
     /// - Throws: Only if body collection exceeds ``maxRequestBodySize``.
-    ///   Pipeline errors are caught and converted to 500 responses per ADR-004.
+    ///   Pipeline errors are logged and converted to 500 responses per ADR-004.
     public func respond(
         to request: Request,
         context: NexusRequestContext
@@ -90,6 +97,13 @@ extension NexusHummingbirdAdapter: HTTPResponder {
         do {
             result = try await plug(connection)
         } catch {
+            // A cancelled request means the client went away, not that the server failed.
+            if !(error is CancellationError) {
+                context.logger.error(
+                    "Unhandled error in Nexus pipeline",
+                    metadata: ["error": "\(String(reflecting: error))"]
+                )
+            }
             return Response(status: .internalServerError)
         }
 
