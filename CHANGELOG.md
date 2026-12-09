@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-09
+
 ### Added
 
 - `PubSub`, publish/subscribe inside one process, the local half of `Phoenix.PubSub`. A subscriber is a buffered
@@ -237,7 +239,8 @@ Initial stable release with 22+ built-in plugs, immutable `Connection` value typ
 pipeline composition (`pipe`, `pipeline`), `ConfigurablePlug` protocol, full session/cookie
 support, CSRF protection, CORS, BasicAuth, StaticFiles, BodyParser, and more.
 
-[Unreleased]: https://github.com/roost-framework/Nexus/compare/3.0.0...HEAD
+[Unreleased]: https://github.com/roost-framework/Nexus/compare/3.1.0...HEAD
+[3.1.0]: https://github.com/roost-framework/Nexus/compare/3.0.0...3.1.0
 [3.0.0]: https://github.com/roost-framework/Nexus/compare/2.1.0...3.0.0
 [2.1.0]: https://github.com/roost-framework/Nexus/compare/2.0.0...2.1.0
 [2.0.0]: https://github.com/roost-framework/Nexus/compare/1.3.0...2.0.0
