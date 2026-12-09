@@ -85,7 +85,7 @@ public struct Router: Sendable, ModulePlug {
                     let conn = params.isEmpty
                         ? connection
                         : connection.mergeParams(params)
-                    return try await route.handler(conn)
+                    return try await PipelineError.capturing(conn, route.handler)
                 } else {
                     allowed.append(route.method)
                 }
@@ -100,7 +100,7 @@ public struct Router: Sendable, ModulePlug {
                     let conn = params.isEmpty
                         ? connection
                         : connection.mergeParams(params)
-                    var result = try await route.handler(conn)
+                    var result = try await PipelineError.capturing(conn, route.handler)
                     result.responseBody = .empty
                     return result
                 }

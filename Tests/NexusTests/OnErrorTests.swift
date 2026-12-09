@@ -140,6 +140,44 @@ struct OnErrorTests {
         #expect(result.response.status == .internalServerError)
     }
 
+    // MARK: - State at the point of failure
+
+    @Test("onError handler sees what earlier plugs in the pipeline did")
+    func test_onError_handler_seesStateAtFailure() async throws {
+        let failing: Plug = { _ in throw InfraError() }
+        let app = onError(pipeline([requestId(generator: { "rid-1" }), failing])) { conn, error in
+            #expect(error is InfraError)
+            return conn.respond(status: .internalServerError, body: .string(conn.requestId ?? "missing"))
+        }
+        let result = try await app(TestConnection.build(path: "/"))
+        #expect(result.requestId == "rid-1")
+        guard case .buffered(let data) = result.responseBody else {
+            Issue.record("Expected a buffered body")
+            return
+        }
+        #expect(String(decoding: data, as: UTF8.self) == "rid-1")
+    }
+
+    @Test("A nested pipeline's error keeps the innermost connection")
+    func test_pipelineError_nestedPipelines_keepInnermostConnection() async throws {
+        let inner = pipeline([{ $0.assign(key: "depth", value: "inner") }, { _ in throw InfraError() }])
+        let outer = pipeline([{ $0.assign(key: "depth", value: "outer") }, inner])
+
+        let error = await #expect(throws: PipelineError.self) {
+            try await outer(TestConnection.build(path: "/"))
+        }
+        #expect(error?.connection.assigns["depth"] as? String == "inner")
+        #expect(error?.underlying is InfraError)
+    }
+
+    @Test("Cancellation leaves a pipeline unwrapped")
+    func test_pipelineError_cancellation_isNotWrapped() async {
+        let app = pipeline([{ $0 }, { _ in throw CancellationError() }])
+        await #expect(throws: CancellationError.self) {
+            try await app(TestConnection.build(path: "/"))
+        }
+    }
+
     // MARK: - Backward compatibility
 
     @Test("rescueErrors still works alongside onError")

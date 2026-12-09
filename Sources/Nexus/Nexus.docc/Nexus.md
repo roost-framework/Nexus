@@ -63,6 +63,7 @@ let app = pipeline([
 - ``basicAuth(realm:validate:)``
 - ``sslRedirect(host:)``
 - ``rescueErrors(_:)``
+- ``PipelineError``
 
 ### Request Parsing
 

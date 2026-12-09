@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   signed out once on upgrade.
 - `NexusHummingbirdAdapter` answers a thrown `NexusHTTPError` with its status and message, without `rescueErrors`.
   ADR-004 is amended accordingly.
+- **Breaking:** an error thrown inside `pipe`, `pipeline` or a `Router` leaves it wrapped in the new `PipelineError`,
+  which carries the connection the failing plug received (the equivalent of `Plug.Conn.WrapperError`). `onError`,
+  `rescueErrors`, `debugger` and the adapter unwrap it and answer from that connection, so an error response keeps the
+  headers, assigns and before-send hooks set by earlier plugs. Code that catches errors around a pipeline itself must
+  call `PipelineError.unwrap(_:fallback:)` before matching on the error type. `CancellationError` is not wrapped.
 - Nexus is now released under the MIT License.
 
 ### Fixed

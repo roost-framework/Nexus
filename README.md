@@ -411,7 +411,7 @@ let dbPlug: Plug = { conn in
 }
 ```
 
-Throwing `NexusHTTPError` is available where halting is awkward. The Hummingbird adapter answers it with the error's status and message; any other thrown error is logged on the request logger and answered with a bare 500. Prefer halting inside plugs: a thrown error is answered from the connection as it entered the pipeline, so headers and before-send hooks added by earlier plugs (a session cookie, a request ID) are lost.
+Throwing `NexusHTTPError` is available where halting is awkward. The Hummingbird adapter answers it with the error's status and message; any other thrown error is logged on the request logger and answered with a bare 500. The response is built from the connection the failing plug received, so headers and before-send hooks set by earlier plugs (a session cookie, a request ID) are kept. If you catch errors around a pipeline yourself, they arrive wrapped in a `PipelineError`: call `PipelineError.unwrap(_:fallback:)` before matching on the error type.
 
 ## Usage Guide
 

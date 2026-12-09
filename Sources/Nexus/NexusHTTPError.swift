@@ -37,8 +37,11 @@ public struct NexusHTTPError: Error, Sendable {
 /// is caught and converted to a halted response.
 ///
 /// Non-`NexusHTTPError` errors pass through to the server adapter's
-/// generic 500 handler, preserving the ADR-004 contract. Response headers
-/// set by upstream middleware are preserved.
+/// generic 500 handler, preserving the ADR-004 contract. The response is
+/// built from the connection the failing plug received (see
+/// ``PipelineError``), so headers and before-send hooks set by earlier plugs
+/// are preserved, whether those plugs sit outside or inside the wrapped
+/// pipeline.
 ///
 /// ```swift
 /// let app = rescueErrors(pipeline([logger, auth, router]))
@@ -51,12 +54,14 @@ public func rescueErrors(_ plug: @escaping Plug) -> Plug {
     { conn in
         do {
             return try await plug(conn)
-        } catch let error as NexusHTTPError {
-            var copy = conn
-            copy.response.status = error.status
-            copy.responseBody = error.message.isEmpty
+        } catch {
+            let (failed, cause) = PipelineError.unwrap(error, fallback: conn)
+            guard let httpError = cause as? NexusHTTPError else { throw error }
+            var copy = failed
+            copy.response.status = httpError.status
+            copy.responseBody = httpError.message.isEmpty
                 ? .empty
-                : .string(error.message)
+                : .string(httpError.message)
             copy.isHalted = true
             return copy
         }

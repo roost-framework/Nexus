@@ -35,9 +35,9 @@ public typealias Plug = @Sendable (Connection) async throws -> Connection
 /// - Returns: A composed plug.
 public func pipe(_ first: @escaping Plug, _ second: @escaping Plug) -> Plug {
     { conn in
-        let next = try await first(conn)
+        let next = try await PipelineError.capturing(conn, first)
         guard !next.isHalted else { return next }
-        return try await second(next)
+        return try await PipelineError.capturing(next, second)
     }
 }
 

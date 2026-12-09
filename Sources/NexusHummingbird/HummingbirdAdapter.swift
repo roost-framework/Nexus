@@ -31,8 +31,8 @@ import Nexus
 ///   as a Hummingbird `Response`.
 /// - **Thrown `NexusHTTPError`**: The adapter responds with the error's
 ///   status and message, as ``Nexus/rescueErrors(_:)`` does. The response is
-///   built from the connection as it entered the pipeline, so headers and
-///   before-send hooks added before the throw are not applied.
+///   built from the connection the failing plug received, so headers and
+///   before-send hooks set by earlier plugs still apply.
 /// - **Any other thrown error** (infrastructure failure): The adapter logs it
 ///   at error level on the request logger and returns a bare
 ///   `500 Internal Server Error`.
@@ -101,7 +101,7 @@ extension NexusHummingbirdAdapter: HTTPResponder {
             if !(error is CancellationError) {
                 context.logger.error(
                     "Unhandled error in Nexus pipeline",
-                    metadata: ["error": "\(String(reflecting: error))"]
+                    metadata: ["error": "\(String(reflecting: PipelineError.unwrap(error, fallback: connection).error))"]
                 )
             }
             return Response(status: .internalServerError)

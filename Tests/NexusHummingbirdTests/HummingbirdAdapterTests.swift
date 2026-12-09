@@ -159,6 +159,17 @@ struct HummingbirdAdapterTests {
         }
     }
 
+    @Test func test_adapter_thrownHTTPError_keepsEarlierPlugState() async throws {
+        let failing: Plug = { _ in throw NexusHTTPError(.notFound, message: "nope") }
+        let plug = pipeline([requestId(generator: { "rid-1" }), failing])
+
+        try await withApp(plug: plug) { client in
+            let response = try await client.executeRequest(uri: "/", method: .get, headers: [:], body: nil)
+            #expect(response.status == .notFound)
+            #expect(response.headers[HTTPField.Name("X-Request-Id")!] == "rid-1")
+        }
+    }
+
     @Test func test_adapter_plugThrows_logsTheError() async throws {
         struct InfrastructureError: Error {}
 

@@ -44,7 +44,8 @@ public func onError(
         do {
             return try await plug(conn)
         } catch {
-            return try await handler(conn, error)
+            let (failed, cause) = PipelineError.unwrap(error, fallback: conn)
+            return try await handler(failed, cause)
         }
     }
 }

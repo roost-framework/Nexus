@@ -40,19 +40,12 @@ public func telemetry(
                 start: start
             )
             return result
-        } catch let error as NexusHTTPError {
-            emitMetrics(
-                prefix: prefix,
-                method: method,
-                status: error.status.code,
-                start: start
-            )
-            throw error
         } catch {
+            let cause = PipelineError.unwrap(error, fallback: conn).error
             emitMetrics(
                 prefix: prefix,
                 method: method,
-                status: 500,
+                status: (cause as? NexusHTTPError)?.status.code ?? 500,
                 start: start
             )
             throw error

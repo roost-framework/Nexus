@@ -35,6 +35,7 @@ public func debugger(
         do {
             return try await plug(conn)
         } catch {
+            let (conn, error) = PipelineError.unwrap(error, fallback: conn)
             let statusCode: HTTPResponse.Status
             if let nexusError = error as? NexusHTTPError {
                 statusCode = nexusError.status
