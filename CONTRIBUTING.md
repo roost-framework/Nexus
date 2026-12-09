@@ -124,5 +124,5 @@ Use conventional commit prefixes:
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the same
-license as this project.
+By contributing, you agree that your contributions will be licensed under the
+[MIT License](LICENSE).
