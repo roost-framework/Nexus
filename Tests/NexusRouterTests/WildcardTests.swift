@@ -118,4 +118,36 @@ struct ForwardTests {
         #expect(result.response.status == .ok)
         #expect(result.params["id"] == "42")
     }
+
+    @Test("forward reaches the sub-router when the bare prefix carries a query string")
+    func test_forward_barePrefixWithQuery_reachesSubRouter() async throws {
+        let subRouter = Router {
+            GET("/") { conn in conn.respond(status: .ok, body: .string(conn.request.path ?? "")) }
+        }
+        let mainRouter = Router {
+            forward("/api", to: subRouter)
+        }
+        let result = try await mainRouter.handle(makeConnection(path: "/api?x=1"))
+        #expect(result.isHalted)
+        #expect(bodyText(result) == "/?x=1")
+        #expect(result.request.path == "/api?x=1")
+    }
+
+    @Test("forward accepts a prefix with a path parameter")
+    func test_forward_parameterPrefix_reachesSubRouter() async throws {
+        let subRouter = Router {
+            GET("/members") { conn in conn.respond(status: .ok, body: .string(conn.params["org"] ?? "")) }
+        }
+        let mainRouter = Router {
+            forward("/orgs/:org", to: subRouter)
+        }
+        let result = try await mainRouter.handle(makeConnection(path: "/orgs/acme/members?page=2"))
+        #expect(result.isHalted)
+        #expect(bodyText(result) == "acme")
+    }
+
+    private func bodyText(_ conn: Connection) -> String? {
+        guard case .buffered(let data) = conn.responseBody else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
 }

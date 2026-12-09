@@ -18,7 +18,8 @@ import HTTPTypes
 /// ```
 ///
 /// - Parameters:
-///   - prefix: The path prefix to match and strip (e.g., `"/api"`).
+///   - prefix: The path prefix to match and strip (e.g., `"/api"` or
+///     `"/orgs/:org"`; parameters reach the sub-router through `conn.params`).
 ///   - router: The sub-router to delegate to.
 /// - Returns: A route array entry that the ``RouteBuilder`` can accept.
 public func forward(_ prefix: String, to router: Router) -> [Route] {
@@ -26,23 +27,19 @@ public func forward(_ prefix: String, to router: Router) -> [Route] {
         ? String(prefix.dropLast())
         : prefix
 
-    // A single catch-all route that matches any path starting with the prefix
+    let prefixSegmentCount = normalizedPrefix.split(separator: "/").count
+
+    // The router only calls this handler once `prefix/*` has matched, so the
+    // prefix is stripped by segment count. Comparing strings instead would miss
+    // parameterised prefixes (`/orgs/:org`) and a bare prefix followed by a
+    // query string (`/api?x=1`).
     let handler: Plug = { conn in
         let originalPath = conn.request.path ?? "/"
-        let prefixWithSlash = normalizedPrefix + "/"
+        let parts = originalPath.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let rest = (parts.first ?? "").split(separator: "/").dropFirst(prefixSegmentCount)
 
-        // Check if the path starts with our prefix
-        guard originalPath == normalizedPrefix || originalPath.hasPrefix(prefixWithSlash) else {
-            return conn
-        }
-
-        // Strip the prefix from the path for the sub-router
         var copy = conn
-        if originalPath == normalizedPrefix {
-            copy.request.path = "/"
-        } else {
-            copy.request.path = String(originalPath.dropFirst(normalizedPrefix.count))
-        }
+        copy.request.path = "/" + rest.joined(separator: "/") + (parts.count > 1 ? "?" + parts[1] : "")
 
         let result = try await router.handle(copy)
 
