@@ -15,6 +15,11 @@ let package = Package(
         .library(name: "NexusHummingbird", targets: ["NexusHummingbird"]),
         .library(name: "NexusTest", targets: ["NexusTest"]),
     ],
+    traits: [
+        // Disable default traits (`traits: []`) to skip fetching Hummingbird and SwiftNIO when you only use the core.
+        .trait(name: "Hummingbird", description: "The NexusHummingbird adapter and its Hummingbird dependency."),
+        .default(enabledTraits: ["Hummingbird"]),
+    ],
     dependencies: [
         .package(
             url: "https://github.com/apple/swift-http-types.git",
@@ -86,9 +91,13 @@ let package = Package(
             dependencies: [
                 "Nexus",
                 "NexusRouter",
-                .product(name: "Hummingbird", package: "hummingbird"),
-                .product(name: "HummingbirdWebSocket", package: "hummingbird-websocket"),
-                .product(name: "Logging", package: "swift-log"),
+                .product(name: "Hummingbird", package: "hummingbird", condition: .when(traits: ["Hummingbird"])),
+                .product(
+                    name: "HummingbirdWebSocket",
+                    package: "hummingbird-websocket",
+                    condition: .when(traits: ["Hummingbird"])
+                ),
+                .product(name: "Logging", package: "swift-log", condition: .when(traits: ["Hummingbird"])),
             ]
         ),
 

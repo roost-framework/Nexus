@@ -106,6 +106,14 @@ dependencies: [
 ]
 ```
 
+`NexusHummingbird` and its Hummingbird dependency sit behind the `Hummingbird` trait, which is on by default. If you only
+use the core, the router or the test helpers, disable default traits so SwiftPM never fetches Hummingbird or SwiftNIO
+(available from 3.0.0):
+
+```swift
+.package(url: "https://github.com/roost-framework/Nexus.git", from: "3.0.0", traits: []),
+```
+
 Then add the targets you need:
 
 ```swift
@@ -119,7 +127,7 @@ Then add the targets you need:
 )
 ```
 
-You can import each target independently. SwiftPM still downloads every package Nexus declares (Hummingbird, SwiftNIO, SwiftCheck), but it only compiles the targets your products depend on, so a pipeline-only app never builds Hummingbird.
+You can import each target independently. SwiftPM only compiles the targets your products depend on, so a pipeline-only app never builds Hummingbird, and with default traits disabled it does not download it either.
 
 ### 2. Clone for Development
 
