@@ -77,3 +77,4 @@ let app = pipeline([
 - ``Connection/sseEvent(contentType:body:)``
 - ``SSEEvent``
 - ``sseEvent(data:event:id:retry:)``
+- ``PubSub``
