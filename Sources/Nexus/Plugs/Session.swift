@@ -6,9 +6,9 @@ public struct SessionConfig: Sendable {
 
     /// The secret key for HMAC-SHA256 signing of session cookies.
     ///
-    /// Must be at least 32 bytes for adequate security. This key must
-    /// remain stable across application restarts — rotating the key
-    /// invalidates all existing sessions.
+    /// Must be at least 32 bytes: the initializer stops the process on a
+    /// shorter one. This key must remain stable across application
+    /// restarts — rotating the key invalidates all existing sessions.
     public var secret: Data
 
     /// The name of the session cookie. Defaults to `"_nexus_session"`.
@@ -40,7 +40,8 @@ public struct SessionConfig: Sendable {
     /// Creates a session configuration.
     ///
     /// - Parameters:
-    ///   - secret: The HMAC signing key. Must be at least 32 bytes.
+    ///   - secret: The HMAC signing key. A secret shorter than 32 bytes is a
+    ///     precondition failure.
     ///   - cookieName: The cookie name. Defaults to `"_nexus_session"`.
     ///   - path: The cookie path. Defaults to `"/"`.
     ///   - domain: The cookie domain. Defaults to `nil`.
@@ -58,6 +59,7 @@ public struct SessionConfig: Sendable {
         httpOnly: Bool = true,
         sameSite: Cookie.SameSite = .lax
     ) {
+        precondition(secret.count >= 32, "SessionConfig.secret must be at least 32 bytes")
         self.secret = secret
         self.cookieName = cookieName
         self.path = path
