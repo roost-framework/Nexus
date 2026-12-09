@@ -80,6 +80,8 @@ extension HTTPServerBuilder {
                 }
 
                 let messageHandler = route.messageHandler
+                let openHandler = route.openHandler
+                let closeHandler = route.closeHandler
 
                 // Upgrade — bridge Hummingbird WS types to Nexus types
                 let handler: WebSocketDataHandler<HTTP1WebSocketUpgradeChannel.Context> = {
@@ -106,21 +108,31 @@ extension HTTPServerBuilder {
 
                     let finalWsConn = WSConnection(assigns: wsConn.assigns, send: send)
 
-                    for try await message in inbound.messages(maxSize: 1_048_576) {
-                        let nexusMessage: WSMessage
-                        switch message {
-                        case .text(let text):
-                            nexusMessage = .text(text)
-                        case .binary(let buffer):
-                            nexusMessage = .binary(Data(buffer.readableBytesView))
+                    // The close handler runs however the connection ends.
+                    let outcome: Result<Void, any Error>
+                    do {
+                        try await openHandler?(finalWsConn)
+                        for try await message in inbound.messages(maxSize: 1_048_576) {
+                            let nexusMessage: WSMessage
+                            switch message {
+                            case .text(let text):
+                                nexusMessage = .text(text)
+                            case .binary(let buffer):
+                                nexusMessage = .binary(Data(buffer.readableBytesView))
+                            }
+                            do {
+                                try await messageHandler(finalWsConn, nexusMessage)
+                            } catch {
+                                // Handler errors don't crash the server.
+                                // The connection remains open for subsequent messages.
+                            }
                         }
-                        do {
-                            try await messageHandler(finalWsConn, nexusMessage)
-                        } catch {
-                            // Handler errors don't crash the server.
-                            // The connection remains open for subsequent messages.
-                        }
+                        outcome = .success(())
+                    } catch {
+                        outcome = .failure(error)
                     }
+                    await closeHandler?(finalWsConn)
+                    try outcome.get()
                 }
 
                 return .upgrade([:], handler)

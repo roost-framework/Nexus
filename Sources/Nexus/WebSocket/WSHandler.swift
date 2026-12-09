@@ -29,3 +29,35 @@ public typealias WSHandler = @Sendable (WSConnection, WSMessage) async throws ->
 /// }
 /// ```
 public typealias WSConnectHandler = @Sendable (Connection) async throws -> WSConnection
+
+/// A function called once when a WebSocket connection is established,
+/// before its first message.
+///
+/// The ``WSConnection`` it receives can send for as long as the connection
+/// is open, from any task. Keep it (in an actor of your own, for example) to
+/// push messages the client did not ask for, and forget it in the
+/// ``WSCloseHandler``. Throwing closes the connection.
+///
+/// This is the equivalent of `init/1` in Elixir's `WebSock`.
+///
+/// ```swift
+/// let open: WSOpenHandler = { ws in
+///     await room.join(ws)
+///     try await ws.send(.text("welcome"))
+/// }
+/// ```
+public typealias WSOpenHandler = @Sendable (WSConnection) async throws -> Void
+
+/// A function called once when a WebSocket connection ends, whoever ended
+/// it and for whatever reason, including an error thrown by the
+/// ``WSOpenHandler``.
+///
+/// Use it to release what the connection held. Sending is no longer
+/// possible. This is the equivalent of `terminate/2` in Elixir's `WebSock`.
+///
+/// ```swift
+/// let close: WSCloseHandler = { ws in
+///     await room.leave(ws)
+/// }
+/// ```
+public typealias WSCloseHandler = @Sendable (WSConnection) async -> Void

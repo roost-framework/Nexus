@@ -69,6 +69,17 @@ struct WebSocketRouteTests {
         #expect(messages.count == 2)
         #expect(messages[0] == .text("hello"))
     }
+
+    @Test("WS() keeps accepting the trailing-closure form without lifecycle hooks")
+    func test_WS_trailingClosures_haveNoLifecycleHooks() {
+        let route = WS("/ws/echo") { conn in
+            WSConnection(assigns: conn.assigns, send: { _ in })
+        } onMessage: { _, _ in
+        }
+
+        #expect(route.openHandler == nil)
+        #expect(route.closeHandler == nil)
+    }
 }
 
 private actor ReceivedMessages {

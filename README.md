@@ -975,6 +975,8 @@ Nexus provides WebSocket support with functional handlers, consistent with the P
 | `WSConnection` | Carries `assigns` from the HTTP upgrade and a `send` function |
 | `WSHandler` | `@Sendable (WSConnection, WSMessage) async throws -> Void` |
 | `WSConnectHandler` | `@Sendable (Connection) async throws -> WSConnection` |
+| `WSOpenHandler` | `@Sendable (WSConnection) async throws -> Void` |
+| `WSCloseHandler` | `@Sendable (WSConnection) async -> Void` |
 
 #### Defining WebSocket Routes
 
@@ -997,6 +999,45 @@ let echo = WS("/ws/echo", onUpgrade: { conn in
     }
 })
 ```
+
+#### Pushing from the Server
+
+`onOpen` runs once when the connection is established and `onClose` once when it has ended, whoever ended it. The
+`WSConnection` given to `onOpen` can send for as long as the connection is open, from any task: keep it to push
+messages the client did not ask for, and forget it in `onClose`.
+
+```swift
+actor Room {
+    private var members: [String: WSConnection] = [:]
+
+    func join(_ id: String, _ ws: WSConnection) { members[id] = ws }
+    func leave(_ id: String) { members[id] = nil }
+    func broadcast(_ text: String) async {
+        for ws in members.values { try? await ws.send(.text(text)) }
+    }
+}
+
+let room = Room()
+
+let chat = WS(
+    "/ws/chat",
+    onUpgrade: { conn in
+        // Give each connection an identity its handlers can find again.
+        WSConnection(assigns: ["id": UUID().uuidString], send: { _ in })
+    },
+    onOpen: { ws in
+        await room.join(ws.assigns["id"] as! String, ws)
+    },
+    onMessage: { _, message in
+        if case .text(let text) = message { await room.broadcast(text) }
+    },
+    onClose: { ws in
+        await room.leave(ws.assigns["id"] as! String)
+    }
+)
+```
+
+Throwing from `onOpen` closes the connection; `onClose` still runs.
 
 #### Running with Hummingbird
 
