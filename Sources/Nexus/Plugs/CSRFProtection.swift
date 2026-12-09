@@ -1,10 +1,6 @@
 import Foundation
 import HTTPTypes
 
-#if canImport(Security)
-import Security
-#endif
-
 /// Configuration for the CSRF protection plug.
 public struct CSRFConfig: Sendable {
 
@@ -57,7 +53,8 @@ public struct CSRFConfig: Sendable {
 /// ```
 ///
 /// To embed the token in a response (for forms or JSON APIs), use
-/// ``csrfToken(conn:config:)``.
+/// ``csrfToken(conn:config:)``. It returns a masked token; the plug accepts
+/// a masked token or the session token itself.
 ///
 /// - Parameter config: The CSRF configuration. Defaults to `CSRFConfig()`.
 /// - Returns: A plug that enforces CSRF protection.
@@ -88,7 +85,7 @@ public func csrfProtection(_ config: CSRFConfig = CSRFConfig()) -> Plug {
             submittedToken = nil
         }
 
-        guard let submittedToken, constantTimeEqual(submittedToken, storedToken) else {
+        guard let submittedToken, tokenMatches(submittedToken, storedToken) else {
             return forbidden(conn)
         }
 
@@ -101,6 +98,11 @@ public func csrfProtection(_ config: CSRFConfig = CSRFConfig()) -> Plug {
 /// Use this to embed the token in HTML forms or return it in JSON
 /// responses so the client can include it on subsequent state-changing
 /// requests.
+///
+/// The returned token is masked: the session token XORed with a fresh
+/// random pad, as `Plug.CSRFProtection` does. Every call returns a different
+/// string for the same session, so a compressed response does not leak the
+/// session token (BREACH). All of them stay valid for the session.
 ///
 /// ```swift
 /// let (token, conn) = csrfToken(conn: conn)
@@ -118,25 +120,36 @@ public func csrfToken(
     config: CSRFConfig = CSRFConfig()
 ) -> (String, Connection) {
     if let existing = conn.getSession(config.sessionKey), !existing.isEmpty {
-        return (existing, conn)
+        return (mask(existing), conn)
     }
-    let token = generateCSRFToken()
+    let token = Base64URL.encode(Data(randomBytes(32)))
     let updated = conn.putSession(key: config.sessionKey, value: token)
-    return (token, updated)
+    return (mask(token), updated)
 }
 
 // MARK: - Private Helpers
 
-private func generateCSRFToken() -> String {
-    var bytes = [UInt8](repeating: 0, count: 32)
-    #if canImport(Security)
-    _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-    #else
-    for i in 0..<bytes.count {
-        bytes[i] = UInt8.random(in: 0...255)
+/// Random bytes from the system generator, which is cryptographically secure
+/// on every supported platform.
+private func randomBytes(_ count: Int) -> [UInt8] {
+    (0..<count).map { _ in UInt8.random(in: .min ... .max) }
+}
+
+/// Returns `base64url(pad + (token XOR pad))` for a fresh random pad.
+private func mask(_ token: String) -> String {
+    let bytes = Array(token.utf8)
+    let pad = randomBytes(bytes.count)
+    return Base64URL.encode(Data(pad + zip(bytes, pad).map { $0 ^ $1 }))
+}
+
+/// Whether `submitted` is a masked form of `stored`, or `stored` itself.
+private func tokenMatches(_ submitted: String, _ stored: String) -> Bool {
+    let storedBytes = Array(stored.utf8)
+    if let masked = Base64URL.decode(submitted), masked.count == storedBytes.count * 2 {
+        let unmasked = zip(masked.prefix(storedBytes.count), masked.suffix(storedBytes.count)).map { $0 ^ $1 }
+        if constantTimeEqual(unmasked, storedBytes) { return true }
     }
-    #endif
-    return Base64URL.encode(Data(bytes))
+    return constantTimeEqual(Array(submitted.utf8), storedBytes)
 }
 
 private func forbidden(_ conn: Connection) -> Connection {
@@ -147,13 +160,11 @@ private func forbidden(_ conn: Connection) -> Connection {
     return copy
 }
 
-/// Constant-time string comparison to prevent timing attacks.
-private func constantTimeEqual(_ a: String, _ b: String) -> Bool {
-    let aBytes = Array(a.utf8)
-    let bBytes = Array(b.utf8)
-    guard aBytes.count == bBytes.count else { return false }
+/// Constant-time comparison to prevent timing attacks.
+private func constantTimeEqual(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+    guard a.count == b.count else { return false }
     var result: UInt8 = 0
-    for (x, y) in zip(aBytes, bBytes) {
+    for (x, y) in zip(a, b) {
         result |= x ^ y
     }
     return result == 0

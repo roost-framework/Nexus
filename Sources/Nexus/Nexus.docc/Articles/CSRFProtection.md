@@ -66,6 +66,11 @@ GET("/api/csrf-token") { conn in
 }
 ```
 
+The token returned by `csrfToken` is masked: the session token XORed with a
+fresh random pad, as `Plug.CSRFProtection` does. Every call returns a
+different string, so a compressed page that embeds it does not leak the
+session token (BREACH). Every masked token stays valid for the session.
+
 The client then includes the token in subsequent requests via the
 `x-csrf-token` header:
 

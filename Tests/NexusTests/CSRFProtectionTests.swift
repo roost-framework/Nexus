@@ -191,16 +191,37 @@ struct CSRFProtectionTests {
         #expect(token?.isEmpty == false)
     }
 
-    @Test func test_csrfToken_returnsConsistentToken() async throws {
-        let session = sessionPlug(sessionConfig())
-        let conn = buildConn()
-        let afterSession = try await session(conn)
+    @Test func test_csrfToken_isMaskedAndAccepted() async throws {
+        let afterSession = try await sessionPlug(sessionConfig())(buildConn())
 
-        let (token1, updated1) = csrfToken(conn: afterSession)
-        let (token2, _) = csrfToken(conn: updated1)
+        let (masked1, updated) = csrfToken(conn: afterSession)
+        let (masked2, _) = csrfToken(conn: updated)
+        let stored = try #require(updated.getSession("_csrf_token"))
 
-        #expect(token1 == token2)
-        #expect(!token1.isEmpty)
+        // A fresh mask on every call keeps the session token out of reach of BREACH.
+        #expect(masked1 != masked2)
+        #expect(masked1 != stored)
+
+        for masked in [masked1, masked2] {
+            var post = connWithCSRFToken(stored, method: .post)
+            post.request.headerFields[HTTPField.Name("x-csrf-token")!] = masked
+            let result = try await runPipeline(post)
+
+            #expect(result.isHalted == false)
+        }
+    }
+
+    @Test func test_csrf_POST_maskedTokenOfAnotherSession_returns403() async throws {
+        let afterSession = try await sessionPlug(sessionConfig())(buildConn())
+        let (masked, updated) = csrfToken(conn: afterSession)
+        let stored = try #require(updated.getSession("_csrf_token"))
+
+        var post = connWithCSRFToken(String(repeating: "x", count: stored.count), method: .post)
+        post.request.headerFields[HTTPField.Name("x-csrf-token")!] = masked
+        let result = try await runPipeline(post)
+
+        #expect(result.response.status == .forbidden)
+        #expect(result.isHalted == true)
     }
 
     @Test func test_csrf_POST_noSession_returns403() async throws {
