@@ -72,6 +72,8 @@ python3 Scripts/build_docs.py
 - **Typed assigns** -- compile-time-safe `conn[KeyType.self]` access replacing stringly-typed casts, with built-in keys for request ID, session, and remote IP
 - **WebSocket** -- real-time bidirectional communication with functional handlers, Hummingbird adapter integration, and HTTP pipeline assign propagation
 - **Streaming** -- chunked response bodies, Server-Sent Events helper, and file serving
+- **PubSub** -- topics inside the process that feed WebSockets and Server-Sent Events; a client that stops reading cannot hold back the others
+- **Signed tokens** -- expiring tokens bound to a purpose, for socket authentication, confirmation links, and password resets
 - **Test helpers** -- `NexusTest` target with `TestConnection` builders for writing tests without boilerplate
 
 ## Tech Stack
@@ -698,6 +700,24 @@ producer only while delivering a body; HEAD and bodyless statuses never start it
 before producing another chunk. Nexus adds no queue or background producer task. Returning completes
 the response automatically; throwing aborts it. Keep resource cleanup in `defer`.
 
+To send events as they happen, read a [`PubSub`](#pushing-from-the-server) subscription. It ends when the response
+does:
+
+```swift
+let news = PubSub<String>()
+
+GET("/events") { conn in
+    conn.sseEvent { writer in
+        for await headline in await news.subscribe("headlines") {
+            try await writer.write(SSEEvent(data: headline))
+        }
+    }
+}
+
+// Anywhere else in the application
+await news.broadcast("headlines", "Swift 7 announced")
+```
+
 Transport writes and task cancellation can stop a producer. Immediate disconnect notification while
 the producer is idle is not guaranteed: send periodic SSE heartbeat comments with
 `try await writer.write(": heartbeat\n\n")`, and let write failures propagate. The transport and OS
@@ -817,6 +837,29 @@ if let payload = MessageSigning.verify(token: token, secret: secret) {
     // payload is the original Data
 }
 ```
+
+#### Signed Tokens
+
+`SignedToken` hands a client a value it must present later and cannot alter, the equivalent of `Phoenix.Token`. The
+value is signed, not encrypted. `salt` names what the token is for: a token signed for one purpose does not verify for
+another. `verify` refuses a token older than `maxAge` seconds (one day by default).
+
+```swift
+// When rendering the page: a token for the signed-in user
+let token = try SignedToken.sign(user.id, secret: secret, salt: "socket")
+
+// When the browser opens its WebSocket with ?token=…
+let ws = WS("/ws", onUpgrade: { conn in
+    let userID = try SignedToken.verify(
+        conn.queryParams["token"] ?? "", as: Int.self, secret: secret, salt: "socket", maxAge: 3600)
+    return WSConnection(assigns: ["user_id": userID], send: { _ in })
+}, onMessage: { ws, message in
+    // ws.assigns["user_id"] is the authenticated user
+})
+```
+
+`verify` throws `SignedToken.Failure.invalid` or `.expired`. A throwing `onUpgrade` refuses the upgrade. In an HTTP
+plug, turn the failure into a response yourself, for example `throw NexusHTTPError(.unauthorized)`.
 
 ### CSRF Protection
 
@@ -971,11 +1014,13 @@ Nexus provides WebSocket support with functional handlers, consistent with the P
 | Type | Description |
 |------|-------------|
 | `WSMessage` | Enum: `.text(String)`, `.binary(Data)`, `.ping`, `.pong`, `.close(code:reason:)` |
-| `WSConnection` | Carries `assigns` from the HTTP upgrade and a `send` function |
+| `WSConnection` | Carries an `id`, `assigns` from the HTTP upgrade and a `send` function |
 | `WSHandler` | `@Sendable (WSConnection, WSMessage) async throws -> Void` |
 | `WSConnectHandler` | `@Sendable (Connection) async throws -> WSConnection` |
 | `WSOpenHandler` | `@Sendable (WSConnection) async throws -> Void` |
 | `WSCloseHandler` | `@Sendable (WSConnection) async -> Void` |
+| `WSPushHandler` | `@Sendable (WSConnection) async throws -> Void` |
+| `PubSub<Message>` | Actor: `subscribe(_:as:)`, `broadcast(_:_:except:)`, `subscriberCount(_:)` |
 
 #### Defining WebSocket Routes
 
@@ -1001,42 +1046,53 @@ let echo = WS("/ws/echo", onUpgrade: { conn in
 
 #### Pushing from the Server
 
-`onOpen` runs once when the connection is established and `onClose` once when it has ended, whoever ended it. The
-`WSConnection` given to `onOpen` can send for as long as the connection is open, from any task: keep it to push
-messages the client did not ask for, and forget it in `onClose`.
+`push` runs for as long as the connection is open, next to the message loop, and sends the messages the client did not
+ask for. It is cancelled when the connection ends. When it returns, the server closes the connection; when it throws,
+the server logs the error and closes it.
+
+`PubSub` is where those messages come from: a hub inside the process, the local half of `Phoenix.PubSub`. Each
+subscriber has its own buffer and `broadcast` only fills it, so a client that stops reading cannot hold back the
+others.
 
 ```swift
-actor Room {
-    private var members: [String: WSConnection] = [:]
-
-    func join(_ id: String, _ ws: WSConnection) { members[id] = ws }
-    func leave(_ id: String) { members[id] = nil }
-    func broadcast(_ text: String) async {
-        for ws in members.values { try? await ws.send(.text(text)) }
-    }
-}
-
-let room = Room()
+let hub = PubSub<WSMessage>()
 
 let chat = WS(
-    "/ws/chat",
+    "/ws/:room",
     onUpgrade: { conn in
-        // Give each connection an identity its handlers can find again.
-        WSConnection(assigns: ["id": UUID().uuidString], send: { _ in })
+        WSConnection(assigns: ["topic": "room:\(conn.params["room"] ?? "lobby")"], send: { _ in })
     },
-    onOpen: { ws in
-        await room.join(ws.assigns["id"] as! String, ws)
+    onMessage: { ws, message in
+        // To everyone in the room but the sender
+        await hub.broadcast(ws.assigns["topic"] as? String ?? "", message, except: ws.id)
     },
-    onMessage: { _, message in
-        if case .text(let text) = message { await room.broadcast(text) }
-    },
-    onClose: { ws in
-        await room.leave(ws.assigns["id"] as! String)
+    push: { ws in
+        for await message in await hub.subscribe(ws.assigns["topic"] as? String ?? "", as: ws.id) {
+            try await ws.send(message)
+        }
     }
 )
+
+// Anywhere else in the application
+await hub.broadcast("room:lobby", .text("The server restarts in a minute"))
 ```
 
-Throwing from `onOpen` closes the connection; `onClose` still runs.
+There is nothing to unsubscribe: a subscription ends with the task that reads it.
+
+A subscriber that falls more than `buffer` messages behind (1024 by default, see `PubSub(buffer:)`) is cut off. Its
+stream ends once it has read what was already waiting, `push` returns and the connection closes, so the client
+reconnects instead of silently missing messages. This also applies to a burst: broadcasting more than `buffer` messages
+faster than clients can receive them disconnects them, so raise the buffer or pace the burst.
+
+`onOpen` and `onClose` bracket the connection, for what is not a message: presence, counters, cleanup. `onOpen` runs
+once before the first message and throwing from it closes the connection. `onClose` runs once however the connection
+ends.
+
+> **Warning:** Do not keep connections in a collection and `await ws.send` on each of them in turn. One client that
+> stops reading blocks the loop, and every client after it stops receiving.
+
+A `PubSub` reaches the subscribers of its own process. An application that runs several instances has to relay
+broadcasts between them.
 
 #### Running with Hummingbird
 
@@ -1057,6 +1113,9 @@ try await server.runService()
 ```
 
 The optional `plug:` parameter runs the HTTP pipeline on upgrade requests, so authentication, session, and request-ID plugs populate `Connection.assigns` before the `WSConnectHandler` runs.
+
+Hummingbird accepts WebSocket frames of up to 16 KB by default and closes the connection on a larger one. Raise the
+limit with `.nexusWebSocket(routes: wsRoutes, configuration: .init(maxFrameSize: 1 << 20))`.
 
 ### Configurable Plugs
 

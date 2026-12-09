@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `PubSub`, publish/subscribe inside one process, the local half of `Phoenix.PubSub`. A subscriber is a buffered
+  stream and `broadcast` never waits for one, so a client that stops reading cannot hold back the others. A
+  subscription ends with the task that reads it; a subscriber that falls more than `buffer` messages behind is cut off.
+  It feeds WebSockets and Server-Sent Events alike.
+- `WS(...)` and `WSRoute` take a `push` handler that runs for as long as the connection is open, next to the message
+  loop, and is cancelled when the connection ends. The server closes the connection when it returns, and logs the
+  error and closes it when it throws.
+- `WSConnection.id` identifies a connection, for example to leave the sender out of a broadcast
+  (`broadcast(_:_:except:)`, the equivalent of `broadcast_from`).
+- `SignedToken`, the equivalent of `Phoenix.Token`: signed tokens that expire and are bound to a purpose by a salt, for
+  socket authentication, confirmation links and password resets.
+
+### Fixed
+
+- The README's server-push example kept the connections in an actor and awaited `send` on each of them in turn, so one
+  client that stopped reading held back every other client. It now uses `PubSub` and a `push` handler.
+- The WebSocket adapter logs an error thrown by a message handler. It used to drop it silently.
+
 ## [3.0.0] - 2026-12-09
 
 ### Added
