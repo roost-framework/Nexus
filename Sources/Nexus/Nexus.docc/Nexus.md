@@ -43,6 +43,7 @@ let app = pipeline([
 - <doc:Sessions>
 - <doc:CSRFProtection>
 - ``MessageSigning``
+- ``SignedToken``
 - ``SessionConfig``
 - ``CSRFConfig``
 - ``sessionPlug(_:)``
