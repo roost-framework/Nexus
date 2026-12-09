@@ -3,7 +3,6 @@ import SwiftCheck
 import Testing
 
 @testable import Nexus
-@testable import NexusTest
 
 /// Property tests for HTTPGenerators to verify generator correctness
 @Suite("HTTP Generators")

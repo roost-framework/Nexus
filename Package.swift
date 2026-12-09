@@ -108,7 +108,6 @@ let package = Package(
             dependencies: [
                 "Nexus",
                 .product(name: "HTTPTypes", package: "swift-http-types"),
-                .product(name: "SwiftCheck", package: "SwiftCheck"),
             ]
         ),
 
@@ -119,8 +118,8 @@ let package = Package(
             dependencies: [
                 "CNexusZlib",
                 "Nexus",
+                "NexusRouter",
                 "NexusTest",
-                "NexusHummingbird",
                 .product(name: "HTTPTypes", package: "swift-http-types"),
                 .product(name: "SwiftCheck", package: "SwiftCheck"),
             ]

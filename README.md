@@ -218,7 +218,7 @@ Nexus ships as a single Swift package with five library targets. Import only wha
 | **Nexus** | Core. `Connection`, `Plug` typealias, `RequestBody`/`ResponseBody`, built-in plugs, JSON/form/query/cookie helpers. | `swift-http-types`, `swift-metrics`, system zlib, `swift-crypto` on Linux |
 | **NexusRouter** | Result-builder HTTP router with path parameters, wildcards, scoped middleware, sub-router forwarding, and WebSocket route builder. | `Nexus` |
 | **NexusHummingbird** | Bridges Nexus pipelines to Hummingbird 2's `HTTPResponder` protocol. Includes WebSocket upgrade adapter. | `Nexus` + `NexusRouter` + `Hummingbird` + `HummingbirdWebSocket` |
-| **NexusTest** | `TestConnection` builders and HTTP property generators for tests. | `Nexus` + `swift-http-types` + `SwiftCheck` |
+| **NexusTest** | `TestConnection` builders for tests. | `Nexus` + `swift-http-types` |
 
 ### Directory Structure
 
