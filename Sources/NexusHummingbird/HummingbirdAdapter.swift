@@ -1,3 +1,7 @@
+#if !Hummingbird
+#error("NexusHummingbird needs the Hummingbird package trait: remove `traits: []` from the Nexus dependency")
+#endif
+
 import Foundation
 import Hummingbird
 import HummingbirdCore
