@@ -20,6 +20,24 @@ private actor Hub {
     }
 }
 
+/// Lets a server handler wait until the test client is listening.
+///
+/// The test client drops frames that reach it before its handler runs: about
+/// twice in a thousand connections when the server speaks first. A plain TCP
+/// client receives them every time, so the server is not at fault, but a test
+/// whose server speaks first must not depend on that window.
+private struct ClientListening: Sendable {
+    private let stream: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
+
+    init() {
+        (stream, continuation) = AsyncStream<Void>.makeStream()
+    }
+
+    func signal() { continuation.yield() }
+    func wait() async { for await _ in stream { break } }
+}
+
 @Suite("WebSocket adapter")
 struct WebSocketAdapterTests {
 
@@ -53,6 +71,7 @@ struct WebSocketAdapterTests {
     @Test(.timeLimit(.minutes(1)))
     func test_webSocket_lifecycle_opensPushesAndCloses() async throws {
         let hub = Hub()
+        let listening = ClientListening()
         let (closed, closedSignal) = AsyncStream<Void>.makeStream()
         let route = WS(
             "/ws/feed",
@@ -60,6 +79,7 @@ struct WebSocketAdapterTests {
             onOpen: { ws in
                 await hub.record("open")
                 await hub.join(ws)
+                await listening.wait()
                 try await ws.send(.text("ready"))
             },
             onMessage: { _, _ in },
@@ -71,6 +91,7 @@ struct WebSocketAdapterTests {
 
         try await app(route).test(.live) { client in
             try await client.ws("/ws/feed") { inbound, _, _ in
+                listening.signal()
                 var messages = inbound.messages(maxSize: .max).makeAsyncIterator()
                 let ready = try await messages.next()
                 #expect(ready == .text("ready"))
@@ -91,6 +112,7 @@ struct WebSocketAdapterTests {
     @Test(.timeLimit(.minutes(1)))
     func test_webSocket_push_feedsARoomAndForgetsItsClients() async throws {
         let hub = PubSub<WSMessage>()
+        let listening = ClientListening()
         let (heard, heardSignal) = AsyncStream<Void>.makeStream()
         let route = WS(
             "/ws/:room",
@@ -112,6 +134,7 @@ struct WebSocketAdapterTests {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
                     try await client.ws("/ws/lobby") { inbound, _, _ in
+                        listening.signal()
                         var messages = inbound.messages(maxSize: .max).makeAsyncIterator()
                         let first = try await messages.next()
                         heardSignal.yield()
@@ -121,6 +144,7 @@ struct WebSocketAdapterTests {
                     }
                 }
                 while await hub.subscriberCount("room:lobby") < 1 { try await Task.sleep(for: .milliseconds(5)) }
+                await listening.wait()
                 group.addTask {
                     try await client.ws("/ws/lobby") { inbound, outbound, _ in
                         try await outbound.write(.text("hello"))
@@ -142,12 +166,15 @@ struct WebSocketAdapterTests {
 
     @Test(.timeLimit(.minutes(1)))
     func test_webSocket_pushReturns_closesTheConnection() async throws {
+        let listening = ClientListening()
         let route = WS("/ws/once", onUpgrade: upgrade, onMessage: { _, _ in }, push: { ws in
+            await listening.wait()
             try await ws.send(.text("only"))
         })
 
         try await app(route).test(.live) { client in
             let close = try await client.ws("/ws/once") { inbound, _, _ in
+                listening.signal()
                 var messages = inbound.messages(maxSize: .max).makeAsyncIterator()
                 let only = try await messages.next()
                 let end = try await messages.next()
@@ -161,17 +188,22 @@ struct WebSocketAdapterTests {
     @Test(.timeLimit(.minutes(1)))
     func test_webSocket_pushThrows_closesAndCallsOnClose() async throws {
         struct Broken: Error {}
+        let listening = ClientListening()
         let (closed, closedSignal) = AsyncStream<Void>.makeStream()
         let route = WS(
             "/ws/broken",
             onUpgrade: upgrade,
             onMessage: { _, _ in },
             onClose: { _ in closedSignal.yield() },
-            push: { _ in throw Broken() }
+            push: { _ in
+                await listening.wait()
+                throw Broken()
+            }
         )
 
         try await app(route).test(.live) { client in
             let close = try await client.ws("/ws/broken") { inbound, _, _ in
+                listening.signal()
                 for try await _ in inbound.messages(maxSize: .max) {}
             }
             #expect(close?.closeCode == .unexpectedServerError)
@@ -183,6 +215,7 @@ struct WebSocketAdapterTests {
     @Test(.timeLimit(.minutes(1)))
     func test_webSocket_signedToken_authorizesTheUpgrade() async throws {
         let secret = Data(repeating: 7, count: 32)
+        let listening = ClientListening()
         let route = WS(
             "/ws/me",
             onUpgrade: { conn in
@@ -190,13 +223,17 @@ struct WebSocketAdapterTests {
                     conn.queryParams["token"] ?? "", as: Int.self, secret: secret, salt: "socket")
                 return WSConnection(assigns: ["user": user], send: { _ in })
             },
-            onOpen: { ws in try await ws.send(.text("user \(ws.assigns["user"] as? Int ?? 0)")) },
+            onOpen: { ws in
+                await listening.wait()
+                try await ws.send(.text("user \(ws.assigns["user"] as? Int ?? 0)"))
+            },
             onMessage: { _, _ in }
         )
         let token = try SignedToken.sign(42, secret: secret, salt: "socket")
 
         try await app(route).test(.live) { client in
             try await client.ws("/ws/me?token=\(token)") { inbound, _, _ in
+                listening.signal()
                 var messages = inbound.messages(maxSize: .max).makeAsyncIterator()
                 let hello = try await messages.next()
                 #expect(hello == .text("user 42"))
@@ -213,17 +250,22 @@ struct WebSocketAdapterTests {
     @Test(.timeLimit(.minutes(1)))
     func test_webSocket_onOpenThrows_stillCallsOnClose() async throws {
         struct Refused: Error {}
+        let listening = ClientListening()
         let (closed, closedSignal) = AsyncStream<Void>.makeStream()
         let route = WS(
             "/ws/refused",
             onUpgrade: upgrade,
-            onOpen: { _ in throw Refused() },
+            onOpen: { _ in
+                await listening.wait()
+                throw Refused()
+            },
             onMessage: { _, _ in },
             onClose: { _ in closedSignal.yield() }
         )
 
         try await app(route).test(.live) { client in
             _ = try? await client.ws("/ws/refused") { inbound, _, _ in
+                listening.signal()
                 for try await _ in inbound.messages(maxSize: .max) {}
             }
             for await _ in closed { break }
