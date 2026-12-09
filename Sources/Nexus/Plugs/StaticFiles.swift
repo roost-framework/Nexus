@@ -59,7 +59,9 @@ public struct StaticFilesConfig: Sendable {
 ///
 /// Only responds to GET and HEAD requests. Other methods pass through.
 /// When a file is not found, sets 404 status **without halting**, so
-/// downstream plugs (e.g. a router) can handle the path.
+/// downstream plugs (e.g. a router) can handle the path. Directories and
+/// hidden paths (any segment starting with a dot, such as `.env` or
+/// `.git/config`) are treated as not found; `.well-known` is the exception.
 ///
 /// ```swift
 /// let app = pipeline([
@@ -152,8 +154,17 @@ public func staticFiles(_ config: StaticFilesConfig) -> Plug {
             return copy
         }
 
-        // Check if file exists
-        guard FileManager.default.fileExists(atPath: filePath) else {
+        // Hidden paths (`.env`, `.git/…`) are never served; `.well-known` is
+        // the one dot-directory meant to be public (RFC 8615).
+        // ponytail: no opt-out, add a config flag if another dot path must be served.
+        let isHidden = segments.contains { $0.hasPrefix(".") && $0 != ".well-known" }
+
+        // Check that a regular, visible file exists
+        var isDirectory: ObjCBool = false
+        guard !isHidden,
+            FileManager.default.fileExists(atPath: filePath, isDirectory: &isDirectory),
+            !isDirectory.boolValue
+        else {
             // 404 without halting — let downstream plugs handle it
             var copy = conn
             copy.response.status = .notFound

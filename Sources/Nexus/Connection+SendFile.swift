@@ -31,7 +31,7 @@ extension Connection {
     /// - Returns: A halted connection with a streaming response body and
     ///   the `Content-Type` header set.
     /// - Throws: ``NexusHTTPError`` with `.notFound` if the file does not
-    ///   exist, or `.internalServerError` for an invalid chunk size or an
+    ///   exist or is a directory, or `.internalServerError` for an invalid chunk size or an
     ///   unreadable file. Errors opening or reading the file during delivery
     ///   terminate the response stream.
     public func sendFile(
@@ -42,7 +42,8 @@ extension Connection {
         guard chunkSize > 0 else {
             throw NexusHTTPError(.internalServerError, message: "File chunk size must be positive")
         }
-        guard FileManager.default.fileExists(atPath: path) else {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue else {
             throw NexusHTTPError(.notFound, message: "File not found")
         }
         guard FileManager.default.isReadableFile(atPath: path) else {

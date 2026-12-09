@@ -75,6 +75,16 @@ struct SendFileTests {
         }
     }
 
+    @Test("test_sendFile_directory_statusIs404")
+    func test_sendFile_directory_statusIs404() {
+        let conn = makeConnection()
+        #expect {
+            _ = try conn.sendFile(path: NSTemporaryDirectory())
+        } throws: { error in
+            (error as? NexusHTTPError)?.status == .notFound
+        }
+    }
+
     @Test("test_sendFile_notFound_statusIs404")
     func test_sendFile_notFound_statusIs404() {
         let conn = makeConnection()

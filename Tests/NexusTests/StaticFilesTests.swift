@@ -208,4 +208,44 @@ struct StaticFilesTests {
         // Requesting the prefix itself with no file should pass through
         #expect(result.isHalted == false)
     }
+
+    @Test func test_staticFiles_GET_hiddenFile_isNotServed() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        try Data("SECRET=1".utf8).write(to: URL(fileURLWithPath: dir + "/.env"))
+        try FileManager.default.createDirectory(atPath: dir + "/.git", withIntermediateDirectories: true)
+        try Data("[core]".utf8).write(to: URL(fileURLWithPath: dir + "/.git/config"))
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        for path in ["/static/.env", "/static/.git/config"] {
+            let result = try await plug(buildConn(path: path))
+
+            #expect(result.response.status == .notFound)
+            #expect(result.isHalted == false)
+        }
+    }
+
+    @Test func test_staticFiles_GET_wellKnown_isServed() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        try FileManager.default.createDirectory(atPath: dir + "/.well-known", withIntermediateDirectories: true)
+        try Data("Contact: x".utf8).write(to: URL(fileURLWithPath: dir + "/.well-known/security.txt"))
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let result = try await plug(buildConn(path: "/static/.well-known/security.txt"))
+
+        #expect(result.response.status == .ok)
+        #expect(result.isHalted == true)
+    }
+
+    @Test func test_staticFiles_GET_directory_returns404WithoutHalting() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let result = try await plug(buildConn(path: "/static/images"))
+
+        #expect(result.response.status == .notFound)
+        #expect(result.isHalted == false)
+    }
 }
