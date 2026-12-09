@@ -4,9 +4,9 @@ extension Connection {
 
     /// Reads a typed value from ``assigns`` using a type-safe key.
     ///
-    /// The underlying storage key is the string representation of the key
-    /// type, ensuring interoperability with the string-based ``assigns``
-    /// dictionary.
+    /// The underlying storage key is the fully qualified name of the key
+    /// type (`String(reflecting:)`), so two keys that share a short name,
+    /// such as `User.Key` and `Org.Key`, never read each other's value.
     ///
     /// ```swift
     /// let id = conn[RequestIdKey.self]  // String?
@@ -16,7 +16,7 @@ extension Connection {
     /// - Returns: The stored value, the key's ``AssignKey/defaultValue``, or
     ///   `nil` if neither exists.
     public subscript<K: AssignKey>(key: K.Type) -> K.Value? {
-        get { assigns[String(describing: key)] as? K.Value ?? K.defaultValue }
+        get { assigns[String(reflecting: key)] as? K.Value ?? K.defaultValue }
     }
 
     // MARK: Built-in Convenience Accessors
@@ -47,6 +47,6 @@ extension Connection {
     ///   - value: The value to store.
     /// - Returns: A new connection with the value assigned.
     public func assign<K: AssignKey>(_ key: K.Type, value: K.Value) -> Connection {
-        assign(key: String(describing: key), value: value)
+        assign(key: String(reflecting: key), value: value)
     }
 }
