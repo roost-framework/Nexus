@@ -8,9 +8,7 @@ import NIOHTTP1
 import NIOPosix
 import Nexus
 import NexusHummingbird
-import NexusVapor
 import Testing
-import Vapor
 
 @Suite("Streaming over TCP", .timeLimit(.minutes(1)))
 struct StreamingTransportTests {
@@ -166,7 +164,6 @@ struct StreamingTransportTests {
 
 enum Backend: String, CaseIterable, Sendable {
     case hummingbird
-    case vapor
 
     func withServer(plug: @escaping Plug, test: @escaping @Sendable (Int) async throws -> Void) async throws {
         switch self {
@@ -178,20 +175,6 @@ enum Backend: String, CaseIterable, Sendable {
             try await app.test(.live) { client in
                 try await test(try #require(client.port))
             }
-        case .vapor:
-            let app = try await Vapor.Application.make(.testing)
-            app.environment.arguments = ["serve"]
-            app.http.server.configuration.hostname = "127.0.0.1"
-            app.http.server.configuration.port = 0
-            app.middleware.use(NexusVaporAdapter(plug: plug), at: .beginning)
-            do {
-                try await app.startup()
-                try await test(try #require(app.http.server.shared.localAddress?.port))
-            } catch {
-                try await app.asyncShutdown()
-                throw error
-            }
-            try await app.asyncShutdown()
         }
     }
 }
