@@ -174,6 +174,27 @@ struct DebuggerTests {
         #expect(result.isHalted)
         #expect(result.response.status == .internalServerError)
     }
+
+    // MARK: - Redaction
+
+    @Test("Credentials in headers, query and session never reach the page", arguments: [DebugPageStyle.default, .plainText])
+    func test_debugPage_redactsCredentials(_ style: DebugPageStyle) async throws {
+        var request = HTTPRequest(
+            method: .get, scheme: "https", authority: "example.com", path: "/login?api_token=q-secret"
+        )
+        request.headerFields[.cookie] = "_nexus_session=c-secret"
+        request.headerFields[.authorization] = "Bearer a-secret"
+        let conn = Connection(request: request)
+            .assign(key: Connection.sessionKey, value: ["csrf": "s-secret"])
+        let app = debugger({ _ in throw DebugTestError(detail: "boom") }, style: style)
+
+        let body = bodyString(try await app(conn))
+        for secret in ["c-secret", "a-secret", "s-secret", "q-secret"] {
+            #expect(!body.contains(secret), "leaked \(secret)")
+        }
+        #expect(body.contains("[REDACTED]"))
+        #expect(body.contains("/login"))
+    }
 }
 
 // MARK: - Helpers
