@@ -21,10 +21,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name (`User.Key`, `Org.Key`) no longer read each other's value; code that read a typed assign through the string
   dictionary must use `String(reflecting:)` for the key.
 - `JSONValue.int(_:)` and `intValue()` reject fractional numbers with a 400 instead of truncating them.
+- **Breaking:** session cookies carry a signed timestamp and `SessionConfig.maxAge` is enforced by the server: a cookie
+  written more than `maxAge` seconds ago is ignored. Cookies issued by earlier versions are rejected, so every user is
+  signed out once on upgrade.
+- `NexusHummingbirdAdapter` answers a thrown `NexusHTTPError` with its status and message, without `rescueErrors`.
+  ADR-004 is amended accordingly.
 - Nexus is now released under the MIT License.
 
 ### Fixed
 
+- `NexusHummingbirdAdapter` logs an error thrown by the pipeline on the request logger before answering 500. It used to
+  drop it silently.
 - `JSONValue.int(_:)` and `intValue()` no longer crash the process on a number outside the `Int` range, such as
   `1e300` in a request body.
 - The router's 405 response carries the `Allow` header that RFC 9110 requires.
