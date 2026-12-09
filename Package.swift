@@ -114,8 +114,7 @@ let package = Package(
                 "NexusHummingbird",
                 .product(name: "HTTPTypes", package: "swift-http-types"),
                 .product(name: "SwiftCheck", package: "SwiftCheck"),
-            ],
-            exclude: ["COVERAGE_IMPROVEMENTS.md"]
+            ]
         ),
         .testTarget(
             name: "NexusRouterTests",
