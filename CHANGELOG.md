@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-09
+
 ### Added
 
 - `WS(_:onUpgrade:onOpen:onMessage:onClose:)` and `WSRoute` take two optional lifecycle handlers, the equivalents of
@@ -29,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `NexusHummingbird` and its dependencies sit behind the new `Hummingbird` package trait, which is on by default. A
   package that only uses `Nexus`, `NexusRouter` or `NexusTest` can depend on Nexus with `traits: []`; SwiftPM then
-  fetches 4 packages instead of 31.
+  fetches 4 packages instead of 31. **Breaking** for a package that passed `traits: []` to skip Vapor in 2.1 and uses
+  `NexusHummingbird`: remove `traits: []`, which now disables the adapter. The build says so.
 - **Breaking:** `Connection.respond(status:body:)` keeps the response headers already set by earlier plugs, as Plug's
   `send_resp` does. A 404 from the router no longer drops CORS, cookie or request ID headers.
 - **Breaking:** typed assigns are stored under the fully qualified name of the key type. Two keys with the same short
@@ -214,7 +217,8 @@ Initial stable release with 22+ built-in plugs, immutable `Connection` value typ
 pipeline composition (`pipe`, `pipeline`), `ConfigurablePlug` protocol, full session/cookie
 support, CSRF protection, CORS, BasicAuth, StaticFiles, BodyParser, and more.
 
-[Unreleased]: https://github.com/roost-framework/Nexus/compare/2.1.0...HEAD
+[Unreleased]: https://github.com/roost-framework/Nexus/compare/3.0.0...HEAD
+[3.0.0]: https://github.com/roost-framework/Nexus/compare/2.1.0...3.0.0
 [2.1.0]: https://github.com/roost-framework/Nexus/compare/2.0.0...2.1.0
 [2.0.0]: https://github.com/roost-framework/Nexus/compare/1.3.0...2.0.0
 [1.3.0]: https://github.com/roost-framework/Nexus/compare/1.2.0...1.3.0

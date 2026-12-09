@@ -102,13 +102,12 @@ Add Nexus to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/roost-framework/Nexus.git", from: "2.1.0"),
+    .package(url: "https://github.com/roost-framework/Nexus.git", from: "3.0.0"),
 ]
 ```
 
 `NexusHummingbird` and its Hummingbird dependency sit behind the `Hummingbird` trait, which is on by default. If you only
-use the core, the router or the test helpers, disable default traits so SwiftPM never fetches Hummingbird or SwiftNIO
-(available from 3.0.0):
+use the core, the router or the test helpers, disable default traits so SwiftPM never fetches Hummingbird or SwiftNIO:
 
 ```swift
 .package(url: "https://github.com/roost-framework/Nexus.git", from: "3.0.0", traits: []),
