@@ -20,7 +20,12 @@ public struct SessionConfig: Sendable {
     /// The `Domain` attribute on the session cookie. Defaults to `nil`.
     public var domain: String?
 
-    /// The `Max-Age` attribute in seconds. Defaults to 86 400 (24 hours).
+    /// The session lifetime in seconds. Defaults to 86 400 (24 hours).
+    ///
+    /// Sent as the cookie's `Max-Age` attribute and enforced by the server:
+    /// a cookie written more than `maxAge` seconds ago is ignored even if the
+    /// client still presents it. `nil` makes a browser-session cookie that the
+    /// server never expires.
     public var maxAge: Int?
 
     /// Whether the cookie requires HTTPS. Defaults to `true`.
@@ -67,7 +72,8 @@ public struct SessionConfig: Sendable {
 /// A plug that manages signed, cookie-based sessions.
 ///
 /// On each request the plug reads the session cookie, verifies its
-/// HMAC-SHA256 signature, deserializes the JSON payload into a
+/// HMAC-SHA256 signature, checks that it was written at most
+/// ``SessionConfig/maxAge`` seconds ago, deserializes the session into a
 /// `[String: String]` dictionary, and stores it in
 /// ``Connection/assigns`` under ``Connection/sessionKey``.
 ///
@@ -80,6 +86,11 @@ public struct SessionConfig: Sendable {
 /// > Note: Session data is stored **in the cookie** and is therefore
 /// > limited to ~4 KB. Keep session values small. The data is signed
 /// > but **not encrypted** — do not store secrets in the session.
+///
+/// > Important: A cookie store cannot revoke one session. ``Connection/clearSession(drop:)``
+/// > makes the browser delete its cookie, but a copy taken earlier stays
+/// > valid until ``SessionConfig/maxAge`` has passed. Keep `maxAge` short
+/// > for sensitive applications.
 ///
 /// ```swift
 /// let session = sessionPlug(SessionConfig(
@@ -113,11 +124,10 @@ public func sessionPlug(_ config: SessionConfig) -> Plug {
             }
 
             let sessionData = c.assigns[Connection.sessionKey] as? [String: String] ?? [:]
-            guard let jsonData = try? JSONEncoder().encode(sessionData) else {
+            guard let token = try? SessionPayload(data: sessionData).token(secret: config.secret) else {
                 return c
             }
 
-            let token = MessageSigning.sign(payload: jsonData, secret: config.secret)
             let cookie = Cookie(
                 name: config.cookieName,
                 value: token,

@@ -263,8 +263,7 @@ struct SessionCryptoEdgeCasesTests {
         let secret = Data(repeating: 0xAA, count: 32)
         let plug = sessionPlug(SessionConfig(secret: secret))
         let sessionData = ["user_id": "123", "role": "admin"]
-        let jsonData = try JSONEncoder().encode(sessionData)
-        let token = MessageSigning.sign(payload: jsonData, secret: secret)
+        let token = try SessionPayload(data: sessionData).token(secret: secret)
         let conn = connWithCookie("_nexus_session", token)
         let result = try await plug(conn)
         let session = result.assigns[Connection.sessionKey] as? [String: String]
@@ -277,7 +276,7 @@ struct SessionCryptoEdgeCasesTests {
         let secret = Data(repeating: 0xAA, count: 32)
         let plug = sessionPlug(SessionConfig(secret: secret))
         let sessionData = ["key": "value"]
-        let token = MessageSigning.sign(payload: try JSONEncoder().encode(sessionData), secret: secret)
+        let token = try SessionPayload(data: sessionData).token(secret: secret)
         let conn = connWithCookie("_nexus_session", token)
         let result = try await plug(conn)
         let afterSend = result.runBeforeSend()
@@ -302,7 +301,7 @@ struct SessionCryptoEdgeCasesTests {
     func sessionPlugDropsSession() async throws {
         let secret = Data(repeating: 0xAA, count: 32)
         let plug = sessionPlug(SessionConfig(secret: secret))
-        let token = MessageSigning.sign(payload: try JSONEncoder().encode(["key": "value"]), secret: secret)
+        let token = try SessionPayload(data: ["key": "value"]).token(secret: secret)
         let conn = connWithCookie("_nexus_session", token)
         let result = try await plug(conn)
         var result2 = result
@@ -316,7 +315,7 @@ struct SessionCryptoEdgeCasesTests {
     func sessionPlugEmptySessionData() async throws {
         let secret = Data(repeating: 0xAA, count: 32)
         let plug = sessionPlug(SessionConfig(secret: secret))
-        let token = MessageSigning.sign(payload: try JSONEncoder().encode([String: String]()), secret: secret)
+        let token = try SessionPayload(data: [String: String]()).token(secret: secret)
         let conn = connWithCookie("_nexus_session", token)
         let result = try await plug(conn)
         let session = result.assigns[Connection.sessionKey] as? [String: String]
@@ -329,7 +328,7 @@ struct SessionCryptoEdgeCasesTests {
         let plug = sessionPlug(SessionConfig(secret: secret))
         var sessionData: [String: String] = [:]
         for i in 0..<100 { sessionData["key_\(i)"] = String(repeating: "x", count: 20) }
-        let token = MessageSigning.sign(payload: try JSONEncoder().encode(sessionData), secret: secret)
+        let token = try SessionPayload(data: sessionData).token(secret: secret)
         let conn = connWithCookie("_nexus_session", token)
         let result = try await plug(conn)
         let session = result.assigns[Connection.sessionKey] as? [String: String]
@@ -347,7 +346,7 @@ struct SessionCryptoEdgeCasesTests {
             "quotes": "\"quoted\"",
             "newlines": "line1\nline2"
         ]
-        let token = MessageSigning.sign(payload: try JSONEncoder().encode(sessionData), secret: secret)
+        let token = try SessionPayload(data: sessionData).token(secret: secret)
         let conn = connWithCookie("_nexus_session", token)
         let result = try await plug(conn)
         let session = result.assigns[Connection.sessionKey] as? [String: String]
@@ -372,7 +371,7 @@ struct SessionCryptoEdgeCasesTests {
             sameSite: .strict
         )
         let plug = sessionPlug(config)
-        let token = MessageSigning.sign(payload: try JSONEncoder().encode(["key": "value"]), secret: secret)
+        let token = try SessionPayload(data: ["key": "value"]).token(secret: secret)
         let conn = connWithCookie("custom_session", token)
         var result = try await plug(conn)
         result.assigns[Connection.sessionTouchedKey] = true

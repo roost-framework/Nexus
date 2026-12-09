@@ -86,14 +86,15 @@ POST("/logout") { conn in
 
 1. The plug reads the cookie named `cookieName` from `conn.reqCookies`.
 2. If present, ``MessageSigning/verify(token:secret:)`` validates the HMAC signature.
-3. If valid, the JSON payload is deserialized into `[String: String]`.
-4. The session dictionary is stored in `conn.assigns["_nexus_session"]`.
-5. If the cookie is missing or tampered, an empty dictionary is used.
+3. If valid, the JSON payload is decoded: the session dictionary and the time the cookie was written.
+4. If the cookie was written more than `maxAge` seconds ago, it is ignored.
+5. The session dictionary is stored in `conn.assigns["_nexus_session"]`.
+6. If the cookie is missing, tampered or expired, an empty dictionary is used.
 
 ### Write Phase (Before Response)
 
 1. A `beforeSend` callback checks whether the session was modified.
-2. If modified, the session dictionary is JSON-encoded and signed with
+2. If modified, the session dictionary and the current time are JSON-encoded and signed with
    ``MessageSigning/sign(payload:secret:)``.
 3. The signed token is set as the response cookie.
 4. If `clearSession()` was called, a deletion cookie (`Max-Age=0`) is emitted.
@@ -106,6 +107,10 @@ POST("/logout") { conn in
 - The secret key must remain stable across app restarts. Rotating the key
   invalidates all existing sessions.
 - Use at least 32 bytes of cryptographically random data for the secret.
+- `maxAge` is enforced by the server from a signed timestamp, so a copied cookie stops working
+  once it is older than `maxAge`. The timestamp is refreshed whenever the session is written.
+- A cookie store cannot revoke one session: after `clearSession()`, a copy of the cookie taken
+  earlier stays valid until `maxAge` has passed.
 
 ## Using MessageSigning Directly
 

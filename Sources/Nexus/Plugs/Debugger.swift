@@ -35,6 +35,7 @@ public func debugger(
         do {
             return try await plug(conn)
         } catch {
+            let (conn, error) = PipelineError.unwrap(error, fallback: conn)
             let statusCode: HTTPResponse.Status
             if let nexusError = error as? NexusHTTPError {
                 statusCode = nexusError.status
@@ -64,7 +65,9 @@ public func debugger(
 
 // MARK: - Redaction
 
-private let redactedPatterns = ["secret", "password", "token", "key"]
+// Applied to header names, query parameter names and assign keys alike, so
+// `Cookie`, `Authorization` and the session assign are covered as well.
+private let redactedPatterns = ["secret", "password", "token", "key", "session", "cookie", "authorization"]
 
 private func redactValue(forKey key: String, value: any Sendable) -> String {
     let lower = key.lowercased()
@@ -74,24 +77,31 @@ private func redactValue(forKey key: String, value: any Sendable) -> String {
     return String(describing: value)
 }
 
+/// The request path without its query string; query parameters are listed
+/// separately, redacted.
+private func pathWithoutQuery(_ conn: Connection) -> String {
+    String((conn.request.path ?? "/").prefix { $0 != "?" })
+}
+
 // MARK: - HTML Rendering
 
 private func renderHTMLDebugPage(error: any Error, conn: Connection) -> String {
     let errorType = String(describing: type(of: error))
     let errorMessage = String(describing: error)
     let method = conn.request.method.rawValue
-    let path = conn.request.path ?? "/"
+    let path = pathWithoutQuery(conn)
 
     var headersHTML = ""
     for field in conn.request.headerFields {
         let name = escapeHTML(field.name.rawName)
-        let value = escapeHTML(field.value)
+        let value = escapeHTML(redactValue(forKey: field.name.rawName, value: field.value))
         headersHTML += "<tr><td>\(name)</td><td>\(value)</td></tr>\n"
     }
 
     var queryHTML = ""
     for (key, value) in conn.queryParams {
-        queryHTML += "<tr><td>\(escapeHTML(key))</td><td>\(escapeHTML(value))</td></tr>\n"
+        let redacted = redactValue(forKey: key, value: value)
+        queryHTML += "<tr><td>\(escapeHTML(key))</td><td>\(escapeHTML(redacted))</td></tr>\n"
     }
     if queryHTML.isEmpty {
         queryHTML = "<tr><td colspan=\"2\"><em>None</em></td></tr>"
@@ -147,7 +157,7 @@ private func renderPlainTextDebugPage(error: any Error, conn: Connection) -> Str
     let errorType = String(describing: type(of: error))
     let errorMessage = String(describing: error)
     let method = conn.request.method.rawValue
-    let path = conn.request.path ?? "/"
+    let path = pathWithoutQuery(conn)
 
     var lines: [String] = []
     lines.append("=== Nexus Debug ===")
@@ -160,7 +170,7 @@ private func renderPlainTextDebugPage(error: any Error, conn: Connection) -> Str
     lines.append("")
     lines.append("--- Headers ---")
     for field in conn.request.headerFields {
-        lines.append("\(field.name.rawName): \(field.value)")
+        lines.append("\(field.name.rawName): \(redactValue(forKey: field.name.rawName, value: field.value))")
     }
     lines.append("")
     lines.append("--- Query Parameters ---")
@@ -169,7 +179,7 @@ private func renderPlainTextDebugPage(error: any Error, conn: Connection) -> Str
         lines.append("(none)")
     } else {
         for (key, value) in params {
-            lines.append("\(key)=\(value)")
+            lines.append("\(key)=\(redactValue(forKey: key, value: value))")
         }
     }
     lines.append("")

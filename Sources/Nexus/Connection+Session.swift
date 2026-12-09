@@ -1,5 +1,40 @@
 import Foundation
 
+// MARK: - Session Payload
+
+/// The signed content of a session cookie.
+///
+/// `issuedAt` lets the server enforce ``SessionConfig/maxAge`` itself. The
+/// cookie's `Max-Age` attribute only asks the browser to forget the cookie:
+/// without a signed timestamp, a copied cookie stays valid for as long as the
+/// secret does.
+struct SessionPayload: Codable {
+    var data: [String: String]
+    /// When the cookie was written, in seconds since 1970.
+    var issuedAt: Int
+
+    init(data: [String: String], issuedAt: Date = Date()) {
+        self.data = data
+        self.issuedAt = Int(issuedAt.timeIntervalSince1970)
+    }
+
+    /// The signed cookie value for this payload.
+    func token(secret: Data) throws -> String {
+        MessageSigning.sign(payload: try JSONEncoder().encode(self), secret: secret)
+    }
+
+    /// The session data of a cookie whose signature is valid and that was
+    /// written at most `maxAge` seconds ago, or `nil`. A `nil` `maxAge`
+    /// disables the age check.
+    static func read(token: String, secret: Data, maxAge: Int?) -> [String: String]? {
+        guard let payloadData = MessageSigning.verify(token: token, secret: secret),
+              let payload = try? JSONDecoder().decode(SessionPayload.self, from: payloadData)
+        else { return nil }
+        if let maxAge, Int(Date().timeIntervalSince1970) - payload.issuedAt > maxAge { return nil }
+        return payload.data
+    }
+}
+
 // MARK: - Session Helpers
 
 extension Connection {
@@ -152,15 +187,10 @@ extension Connection {
     /// - Returns: A new connection with session data stored in assigns.
     public func fetchSession(_ config: SessionConfig) -> Connection {
         guard !isSessionFetched else { return self }
-        let session: [String: String]
-        if let cookieValue = reqCookies[config.cookieName],
-           let payloadData = MessageSigning.verify(token: cookieValue, secret: config.secret),
-           let decoded = try? JSONDecoder().decode([String: String].self, from: payloadData) {
-            session = decoded
-        } else {
-            session = [:]
+        let session = reqCookies[config.cookieName].flatMap {
+            SessionPayload.read(token: $0, secret: config.secret, maxAge: config.maxAge)
         }
-        return assign(key: Connection.sessionKey, value: session)
+        return assign(key: Connection.sessionKey, value: session ?? [:])
     }
 
     /// Fetches the session only if it has not already been loaded.

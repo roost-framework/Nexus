@@ -228,6 +228,15 @@ struct BeforeSendTests {
         #expect(conn.response.headerFields[.server] == "Nexus")
     }
 
+    @Test("respond keeps response headers set by earlier plugs")
+    func test_connection_respond_keepsExistingResponseHeaders() {
+        var conn = makeConnection()
+        conn.response.headerFields[.accessControlAllowOrigin] = "https://example.com"
+        let result = conn.respond(status: .notFound, body: .string("Not Found"))
+        #expect(result.response.status == .notFound)
+        #expect(result.response.headerFields[.accessControlAllowOrigin] == "https://example.com")
+    }
+
     @Test("test_connection_runBeforeSend_doubleInvocationSafe")
     func test_connection_runBeforeSend_doubleInvocationSafe() {
         let conn = makeConnection()

@@ -27,6 +27,15 @@ public struct JSONValue: @unchecked Sendable {
         self.raw = raw
     }
 
+    /// The value as an `Int`, or `nil` when it is not a number that an `Int`
+    /// holds exactly. Request bodies are untrusted: `Int(_: Double)` traps on
+    /// out-of-range input such as `1e300`, so the conversion must be checked.
+    private var exactInt: Int? {
+        if let value = raw as? Int { return value }
+        if let value = raw as? Double { return Int(exactly: value) }
+        return nil
+    }
+
     /// Accesses a nested value by key.
     ///
     /// - Parameter key: The JSON object key.
@@ -67,13 +76,10 @@ public struct JSONValue: @unchecked Sendable {
     ///   or the value is not a number.
     public func int(_ key: String) throws -> Int {
         let child = try self[key]
-        if let value = child.raw as? Int {
-            return value
+        guard let value = child.exactInt else {
+            throw NexusHTTPError(.badRequest, message: "Expected integer for key: \(key)")
         }
-        if let value = child.raw as? Double {
-            return Int(value)
-        }
-        throw NexusHTTPError(.badRequest, message: "Expected integer for key: \(key)")
+        return value
     }
 
     /// Returns the value as a `Double`.
@@ -153,9 +159,10 @@ public struct JSONValue: @unchecked Sendable {
     /// - Returns: The integer value.
     /// - Throws: ``NexusHTTPError`` with `.badRequest` if this is not a number.
     public func intValue() throws -> Int {
-        if let value = raw as? Int { return value }
-        if let value = raw as? Double { return Int(value) }
-        throw NexusHTTPError(.badRequest, message: "Expected integer value")
+        guard let value = exactInt else {
+            throw NexusHTTPError(.badRequest, message: "Expected integer value")
+        }
+        return value
     }
 
     /// Returns the raw double value when this `JSONValue` is a number leaf.

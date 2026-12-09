@@ -57,8 +57,7 @@ struct FetchSessionTests {
     func test_fetchSession_validCookie_restoresData() throws {
         // Sign a session payload
         let sessionData = ["user_id": "42", "role": "admin"]
-        let jsonData = try JSONEncoder().encode(sessionData)
-        let token = MessageSigning.sign(payload: jsonData, secret: secret)
+        let token = try SessionPayload(data: sessionData).token(secret: secret)
 
         var headers = HTTPTypes.HTTPFields()
         headers[.cookie] = "_test_session=\(token)"

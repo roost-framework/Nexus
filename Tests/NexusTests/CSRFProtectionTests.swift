@@ -50,8 +50,7 @@ struct CSRFProtectionTests {
         path: String = "/"
     ) -> Connection {
         let sessionData: [String: String] = ["_csrf_token": token]
-        let jsonData = try! JSONEncoder().encode(sessionData)
-        let signedCookie = MessageSigning.sign(payload: jsonData, secret: secret)
+        let signedCookie = try! SessionPayload(data: sessionData).token(secret: secret)
 
         return buildConn(
             method: method,

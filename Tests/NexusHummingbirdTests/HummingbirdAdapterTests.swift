@@ -2,6 +2,7 @@ import Foundation
 import Hummingbird
 import HummingbirdTesting
 import HTTPTypes
+import Logging
 import Nexus
 import NexusHummingbird
 import Testing
@@ -146,6 +147,44 @@ struct HummingbirdAdapterTests {
         }
     }
 
+    @Test func test_adapter_thrownHTTPError_becomesItsResponse() async throws {
+        let plug: Plug = { _ in
+            throw NexusHTTPError(.badRequest, message: "Invalid JSON")
+        }
+
+        try await withApp(plug: plug) { client in
+            let response = try await client.executeRequest(uri: "/", method: .get, headers: [:], body: nil)
+            #expect(response.status == .badRequest)
+            #expect(String(buffer: response.body) == "Invalid JSON")
+        }
+    }
+
+    @Test func test_adapter_thrownHTTPError_keepsEarlierPlugState() async throws {
+        let failing: Plug = { _ in throw NexusHTTPError(.notFound, message: "nope") }
+        let plug = pipeline([requestId(generator: { "rid-1" }), failing])
+
+        try await withApp(plug: plug) { client in
+            let response = try await client.executeRequest(uri: "/", method: .get, headers: [:], body: nil)
+            #expect(response.status == .notFound)
+            #expect(response.headers[HTTPField.Name("X-Request-Id")!] == "rid-1")
+        }
+    }
+
+    @Test func test_adapter_plugThrows_logsTheError() async throws {
+        struct InfrastructureError: Error {}
+
+        let recorder = LogRecorder()
+        let app = Application(
+            responder: NexusHummingbirdAdapter(plug: { _ in throw InfrastructureError() }),
+            logger: Logger(label: "test") { _ in RecordingLogHandler(recorder: recorder) }
+        )
+        try await app.test(.router) { client in
+            let response = try await client.executeRequest(uri: "/", method: .get, headers: [:], body: nil)
+            #expect(response.status == .internalServerError)
+        }
+        #expect(recorder.errors.contains { $0.contains("InfrastructureError") })
+    }
+
     @Test func test_adapter_responseHeaders_preserved() async throws {
         let plug: Plug = { conn in
             var copy = conn.respond(status: .ok, body: .string("{}"))
@@ -211,5 +250,36 @@ struct HummingbirdAdapterTests {
             #expect(response.status == .noContent)
             #expect(response.body.readableBytes == 0)
         }
+    }
+}
+
+// MARK: - Log capture
+
+/// Collects error-level log lines. The lock guards `lines`.
+private final class LogRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    var errors: [String] { lock.withLock { lines } }
+
+    func record(_ line: String) { lock.withLock { lines.append(line) } }
+}
+
+private struct RecordingLogHandler: LogHandler {
+    let recorder: LogRecorder
+    var metadata: Logger.Metadata = [:]
+    var logLevel: Logger.Level = .trace
+
+    subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+        get { metadata[key] }
+        set { metadata[key] = newValue }
+    }
+
+    func log(
+        level: Logger.Level, message: Logger.Message, metadata: Logger.Metadata?,
+        source: String, file: String, function: String, line: UInt
+    ) {
+        guard level >= .error else { return }
+        recorder.record("\(message) \(metadata ?? [:])")
     }
 }

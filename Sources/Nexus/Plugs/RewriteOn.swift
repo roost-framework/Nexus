@@ -18,8 +18,11 @@ public enum RewriteHeader: Sendable, Hashable {
 /// the client. This plug reads `X-Forwarded-*` headers and rewrites the
 /// connection fields so downstream plugs see the real client values.
 ///
-/// **Security:** Only use this plug if your application is actually behind
-/// a trusted proxy. Without a proxy, clients can spoof these headers.
+/// **Security:** Only use this plug behind a proxy that **overwrites** these
+/// headers. Without a proxy, clients can spoof them. A proxy that appends to
+/// `X-Forwarded-For` (the nginx `$proxy_add_x_forwarded_for` and AWS ALB
+/// defaults) is not enough: like `Plug.RewriteOn`, this plug takes the first
+/// address in the list, which in that setup is whatever the client sent.
 ///
 /// Place this as the **first** plug in the pipeline:
 ///

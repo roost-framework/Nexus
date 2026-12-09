@@ -13,9 +13,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parent.parent
-# NexusVapor is included: `swift build` compiles every library target, so the default
-# Vapor trait's dependency is built whether or not its documentation is.
-MODULES = ("Nexus", "NexusRouter", "NexusHummingbird", "NexusVapor", "NexusTest")
+MODULES = ("Nexus", "NexusRouter", "NexusHummingbird", "NexusTest")
 
 
 def run(arguments, **kwargs):

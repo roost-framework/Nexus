@@ -22,6 +22,14 @@ private enum ServiceKey: AssignKey {
     typealias Value = ServiceConfig
 }
 
+private enum UserScope {
+    enum Key: AssignKey { typealias Value = String }
+}
+
+private enum OrgScope {
+    enum Key: AssignKey { typealias Value = String }
+}
+
 @Suite("Typed Assigns")
 struct TypedAssignsTests {
 
@@ -50,7 +58,7 @@ struct TypedAssignsTests {
     func test_typedAssign_readableViaString() async throws {
         let conn = makeConn()
             .assign(CustomKey.self, value: "typed")
-        let stringKey = String(describing: CustomKey.self)
+        let stringKey = String(reflecting: CustomKey.self)
         #expect(conn.assigns[stringKey] as? String == "typed")
     }
 
@@ -58,10 +66,20 @@ struct TypedAssignsTests {
 
     @Test("String write is readable via typed key")
     func test_stringAssign_readableViaTypedKey() async throws {
-        let stringKey = String(describing: CustomKey.self)
+        let stringKey = String(reflecting: CustomKey.self)
         let conn = makeConn()
             .assign(key: stringKey, value: "from-string")
         #expect(conn[CustomKey.self] == "from-string")
+    }
+
+    // MARK: - Key Identity
+
+    @Test("Keys with the same short name in different scopes do not collide")
+    func test_typedAssign_sameShortName_doesNotCollide() async throws {
+        let conn = makeConn()
+            .assign(UserScope.Key.self, value: "user")
+        #expect(conn[UserScope.Key.self] == "user")
+        #expect(conn[OrgScope.Key.self] == nil)
     }
 
     // MARK: - Default Values

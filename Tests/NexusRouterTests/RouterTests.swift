@@ -93,6 +93,17 @@ struct RouterTests {
         #expect(result.response.status == .methodNotAllowed)
     }
 
+    @Test("405 lists the methods the path accepts in the Allow header")
+    func test_router_methodMismatch_setsAllowHeader() async throws {
+        let router = Router {
+            GET("/users") { conn in conn.respond(status: .ok) }
+            POST("/users") { conn in conn.respond(status: .created) }
+        }
+        let result = try await router.handle(makeConnection(method: .delete, path: "/users"))
+        #expect(result.response.status == .methodNotAllowed)
+        #expect(result.response.headerFields[.allow] == "GET, HEAD, POST")
+    }
+
     @Test("test_router_methodMismatch_haltsConnection")
     func test_router_methodMismatch_haltsConnection() async throws {
         let router = Router {
@@ -176,9 +187,27 @@ struct RouterTests {
         let router = Router {
             GET("/fail") { _ in throw TestError() }
         }
-        await #expect(throws: TestError.self) {
+        let error = await #expect(throws: PipelineError.self) {
             try await router.handle(makeConnection(path: "/fail"))
         }
+        #expect(error?.underlying is TestError)
+    }
+
+    @Test("An error handler sees the parameters of the route whose handler threw")
+    func test_router_handlerThrows_errorHandlerSeesParams() async throws {
+        struct TestError: Error {}
+        let router = Router {
+            GET("/users/:id") { _ in throw TestError() }
+        }
+        let app = onError(router.handle) { conn, _ in
+            conn.respond(status: .internalServerError, body: .string(conn.params["id"] ?? "missing"))
+        }
+        let result = try await app(makeConnection(path: "/users/42"))
+        guard case .buffered(let data) = result.responseBody else {
+            Issue.record("Expected a buffered body")
+            return
+        }
+        #expect(String(decoding: data, as: UTF8.self) == "42")
     }
 
     // MARK: - callAsFunction

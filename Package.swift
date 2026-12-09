@@ -13,13 +13,7 @@ let package = Package(
         .library(name: "Nexus", targets: ["Nexus"]),
         .library(name: "NexusRouter", targets: ["NexusRouter"]),
         .library(name: "NexusHummingbird", targets: ["NexusHummingbird"]),
-        .library(name: "NexusVapor", targets: ["NexusVapor"]),
         .library(name: "NexusTest", targets: ["NexusTest"]),
-    ],
-    traits: [
-        // Disable default traits (`traits: []`) to skip fetching Vapor when you only use the Hummingbird adapter.
-        .trait(name: "Vapor", description: "The NexusVapor adapter and its Vapor dependency."),
-        .default(enabledTraits: ["Vapor"]),
     ],
     dependencies: [
         .package(
@@ -35,16 +29,16 @@ let package = Package(
             from: "2.0.0"
         ),
         .package(
-            url: "https://github.com/vapor/vapor.git",
-            from: "4.0.0"
-        ),
-        .package(
             url: "https://github.com/apple/swift-crypto.git",
             from: "3.0.0"
         ),
         .package(
             url: "https://github.com/apple/swift-metrics.git",
             from: "2.0.0"
+        ),
+        .package(
+            url: "https://github.com/apple/swift-log.git",
+            from: "1.0.0"
         ),
         .package(
             url: "https://github.com/apple/swift-nio.git",
@@ -94,17 +88,7 @@ let package = Package(
                 "NexusRouter",
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "HummingbirdWebSocket", package: "hummingbird-websocket"),
-            ]
-        ),
-
-        // MARK: Vapor Adapter
-
-        .target(
-            name: "NexusVapor",
-            dependencies: [
-                "Nexus",
-                "NexusRouter",
-                .product(name: "Vapor", package: "vapor", condition: .when(traits: ["Vapor"])),
+                .product(name: "Logging", package: "swift-log"),
             ]
         ),
 
@@ -151,19 +135,8 @@ let package = Package(
                 .product(name: "HummingbirdTesting", package: "hummingbird"),
                 .product(name: "HummingbirdWebSocket", package: "hummingbird-websocket"),
                 .product(name: "HTTPTypes", package: "swift-http-types"),
+                .product(name: "Logging", package: "swift-log"),
             ]
-        ),
-        .testTarget(
-            name: "NexusVaporTests",
-            dependencies: [
-                "Nexus",
-                "NexusRouter",
-                "NexusHummingbird",
-                "NexusVapor",
-                .product(name: "Vapor", package: "vapor", condition: .when(traits: ["Vapor"])),
-                .product(name: "HTTPTypes", package: "swift-http-types"),
-            ],
-            exclude: ["README.md", "INTEGRATION_TEST_SUMMARY.md"]
         ),
         // MARK: Streaming Transport Tests
         .testTarget(
@@ -171,10 +144,8 @@ let package = Package(
             dependencies: [
                 "Nexus",
                 "NexusHummingbird",
-                "NexusVapor",
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "HummingbirdTesting", package: "hummingbird"),
-                .product(name: "Vapor", package: "vapor", condition: .when(traits: ["Vapor"])),
                 .product(name: "HTTPTypes", package: "swift-http-types"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
@@ -182,16 +153,5 @@ let package = Package(
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
             ]
         ),
-        // Temporarily disabled benchmarks due to API updates
-        // .testTarget(
-        //     name: "NexusVaporBenchmarks",
-        //     dependencies: [
-        //         "Nexus",
-        //         "NexusRouter",
-        //         "NexusVapor",
-        //         .product(name: "Vapor", package: "vapor", condition: .when(traits: ["Vapor"])),
-        //         .product(name: "HTTPTypes", package: "swift-http-types"),
-        //     ]
-        // ),
     ]
 )

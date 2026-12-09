@@ -32,10 +32,48 @@ struct SessionTests {
         return Connection(request: request)
     }
 
-    /// Creates a valid signed session cookie value.
-    private func signedSession(_ data: [String: String]) -> String {
-        let jsonData = try! JSONEncoder().encode(data)
+    /// Creates a signed session cookie value in the wire format, written `age` seconds ago.
+    private func signedSession(_ data: [String: String], age: Int = 0) -> String {
+        let payload: [String: Any] = ["data": data, "issuedAt": Int(Date().timeIntervalSince1970) - age]
+        let jsonData = try! JSONSerialization.data(withJSONObject: payload)
         return MessageSigning.sign(payload: jsonData, secret: secret)
+    }
+
+    // MARK: - Server-side Expiry
+
+    @Test("A cookie older than maxAge is ignored, a younger one is read", arguments: [(30, true), (120, false)])
+    func test_sessionPlug_enforcesMaxAge(_ age: Int, _ accepted: Bool) async throws {
+        let token = signedSession(["user_id": "42"], age: age)
+        let plug = sessionPlug(SessionConfig(secret: secret, maxAge: 60))
+        let result = try await plug(buildConn(cookies: "_nexus_session=\(token)"))
+        #expect(result.getSession("user_id") == (accepted ? "42" : nil))
+    }
+
+    @Test("Without maxAge a cookie does not expire on the server")
+    func test_sessionPlug_noMaxAge_acceptsOldCookie() async throws {
+        let token = signedSession(["user_id": "42"], age: 365 * 86_400)
+        let plug = sessionPlug(SessionConfig(secret: secret, maxAge: nil))
+        let result = try await plug(buildConn(cookies: "_nexus_session=\(token)"))
+        #expect(result.getSession("user_id") == "42")
+    }
+
+    @Test("A cookie without a signed timestamp is rejected")
+    func test_sessionPlug_payloadWithoutTimestamp_isRejected() async throws {
+        let legacy = MessageSigning.sign(payload: try JSONEncoder().encode(["user_id": "42"]), secret: secret)
+        let plug = sessionPlug(config())
+        let result = try await plug(buildConn(cookies: "_nexus_session=\(legacy)"))
+        #expect(result.getSession("user_id") == nil)
+    }
+
+    @Test("A cookie written by the plug is read back on the next request")
+    func test_sessionPlug_writtenCookie_isReadBack() async throws {
+        let plug = sessionPlug(config())
+        let written = try await plug(buildConn()).putSession(key: "user_id", value: "42").runBeforeSend()
+        let setCookie = try #require(written.response.headerFields[.setCookie])
+        let pair = String(setCookie.prefix { $0 != ";" })
+
+        let result = try await plug(buildConn(cookies: pair))
+        #expect(result.getSession("user_id") == "42")
     }
 
     // MARK: - Session Plug Read Phase
