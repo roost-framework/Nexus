@@ -36,6 +36,19 @@ struct JSONValueTests {
         }
     }
 
+    @Test("Out-of-range and fractional numbers are rejected instead of trapping", arguments: ["1e300", "-1e300", "1.5"])
+    func test_jsonValue_int_rejectsNonIntegerNumbers(_ number: String) throws {
+        let json = try makeConnection(json: #"{"count":\#(number),"items":[\#(number)]}"#).jsonBody()
+        #expect(throws: NexusHTTPError.self) { try json.int("count") }
+        #expect(throws: NexusHTTPError.self) { try json.array("items")[0].intValue() }
+    }
+
+    @Test("Integral doubles still read as integers")
+    func test_jsonValue_int_acceptsIntegralDouble() throws {
+        let json = try makeConnection(json: #"{"count":3.0}"#).jsonBody()
+        #expect(try json.int("count") == 3)
+    }
+
     @Test("test_jsonValue_string_returnsStringValue")
     func test_jsonValue_string_returnsStringValue() throws {
         let json = try makeConnection(json: #"{"event":"click"}"#).jsonBody()
