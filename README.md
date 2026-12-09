@@ -7,7 +7,7 @@ A composable HTTP middleware pipeline library for Swift, inspired by [Elixir's P
 Browse the [documentation for the latest release](https://roost-framework.github.io/Nexus/docs/latest/),
 or [pick a release](https://roost-framework.github.io/Nexus/docs/). Each release has its
 own guides and API references for `Nexus`, `NexusRouter`, `NexusHummingbird`,
-`NexusVapor`, and `NexusTest`. Build a browsable DocC site for the current checkout with:
+and `NexusTest`. Build a browsable DocC site for the current checkout with:
 
 ```sh
 python3 Scripts/build_docs.py
@@ -59,7 +59,7 @@ python3 Scripts/build_docs.py
 - **Functional middleware** -- plugs are plain `@Sendable` closures, not protocol conformances
 - **Value-type pipeline** -- `Connection` is a struct; every plug returns a new copy, never mutates in place
 - **Layered targets** -- import only what you need: core pipeline, router DSL, or Hummingbird adapter
-- **Swift 6 strict concurrency** -- `Sendable` throughout, no `@unchecked Sendable` in core
+- **Swift 6 strict concurrency** -- `Sendable` throughout; the only `@unchecked Sendable` in core is `JSONValue`, which wraps immutable `JSONSerialization` output
 - **Halt-not-throw contract** -- HTTP errors (4xx/5xx) halt the pipeline; only infrastructure failures throw
 - **Result-builder router** -- declarative route definitions with scoped middleware, path parameters, wildcards, and sub-router forwarding
 - **Built-in middleware** -- request logging, request IDs, CORS, Basic auth, SSL redirect, sessions, CSRF protection, static file serving
@@ -79,7 +79,7 @@ python3 Scripts/build_docs.py
 | Component | Technology |
 |-----------|------------|
 | **Language** | Swift 6.1+ |
-| **Swift Tools Version** | 6.0 |
+| **Swift Tools Version** | 6.1 |
 | **Platforms** | macOS 14+, iOS 17+, Linux |
 | **HTTP Primitives** | [swift-http-types](https://github.com/apple/swift-http-types) (Apple) |
 | **Server Adapter** | [Hummingbird 2](https://github.com/hummingbird-project/hummingbird) (optional) |
@@ -106,26 +106,20 @@ dependencies: [
 ]
 ```
 
-`NexusVapor` and its Vapor dependency sit behind the `Vapor` trait, which is on by default. If you only use the Hummingbird adapter, disable default traits so SwiftPM never fetches Vapor:
-
-```swift
-.package(url: "https://github.com/roost-framework/Nexus.git", from: "2.1.0", traits: []),
-```
-
 Then add the targets you need:
 
 ```swift
 .target(
     name: "MyApp",
     dependencies: [
-        .product(name: "Nexus", package: "swift-nexus"),           // Core pipeline
-        .product(name: "NexusRouter", package: "swift-nexus"),     // Router DSL
-        .product(name: "NexusHummingbird", package: "swift-nexus"), // Hummingbird adapter
+        .product(name: "Nexus", package: "Nexus"),           // Core pipeline
+        .product(name: "NexusRouter", package: "Nexus"),     // Router DSL
+        .product(name: "NexusHummingbird", package: "Nexus"), // Hummingbird adapter
     ]
 )
 ```
 
-You can import each target independently. If you only need the pipeline and do not use Hummingbird, omit `NexusHummingbird` and Hummingbird will never be fetched.
+You can import each target independently. SwiftPM still downloads every package Nexus declares (Hummingbird, SwiftNIO, SwiftCheck), but it only compiles the targets your products depend on, so a pipeline-only app never builds Hummingbird.
 
 ### 2. Clone for Development
 
@@ -216,7 +210,6 @@ Nexus ships as a single Swift package with five library targets. Import only wha
 | **Nexus** | Core. `Connection`, `Plug` typealias, `RequestBody`/`ResponseBody`, built-in plugs, JSON/form/query/cookie helpers. | `swift-http-types`, `swift-metrics`, system zlib, `swift-crypto` on Linux |
 | **NexusRouter** | Result-builder HTTP router with path parameters, wildcards, scoped middleware, sub-router forwarding, and WebSocket route builder. | `Nexus` |
 | **NexusHummingbird** | Bridges Nexus pipelines to Hummingbird 2's `HTTPResponder` protocol. Includes WebSocket upgrade adapter. | `Nexus` + `NexusRouter` + `Hummingbird` + `HummingbirdWebSocket` |
-| **NexusVapor** | Bridges Nexus pipelines to Vapor 4's `AsyncMiddleware` protocol. Includes WebSocket route registration. | `Nexus` + `NexusRouter` + `Vapor` |
 | **NexusTest** | `TestConnection` builders and HTTP property generators for tests. | `Nexus` + `swift-http-types` + `SwiftCheck` |
 
 ### Directory Structure
@@ -279,17 +272,13 @@ swift-nexus/
 │   │   ├── HummingbirdAdapter.swift    # HTTPResponder implementation
 │   │   ├── NexusRequestContext.swift   # Request context with remote IP
 │   │   └── WebSocketAdapter.swift      # WebSocket upgrade bridge
-│   ├── NexusVapor/                     # Vapor adapter target
-│   │   ├── VaporAdapter.swift          # AsyncMiddleware implementation
-│   │   └── WebSocketAdapter.swift      # WebSocket route registration
 │   └── NexusTest/                      # Test helper target
 │       └── TestConnection.swift        # Connection builders for tests
 ├── Tests/
 │   ├── NexusTests/                     # Core and property tests
 │   ├── NexusRouterTests/               # Router tests
 │   ├── NexusHummingbirdTests/          # Hummingbird integration tests
-│   ├── NexusVaporTests/                # Vapor integration tests
-│   └── NexusStreamingTests/            # Live TCP tests for both adapters
+│   └── NexusStreamingTests/            # Live TCP tests for the Hummingbird adapter
 ├── Docs/
 │   ├── ADR/                            # Architecture Decision Records
 │   │   ├── ADR-001.md                  # swift-http-types over custom primitives
@@ -305,7 +294,7 @@ swift-nexus/
 ├── Package.swift                       # Swift package manifest
 ├── CONTRIBUTING.md                     # Contribution guidelines
 ├── .swift-format                       # swift-format configuration
-└── .swift-version                      # 6.0.3
+└── .swift-version                      # 6.1.2
 ```
 
 ### Core Concepts
@@ -1235,7 +1224,7 @@ Consult these before changing API shape or introducing new architectural pattern
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide. Key points:
 
 - No force unwraps (`!`) anywhere in the codebase
-- No `@unchecked Sendable` in the `Nexus` core target
+- No new `@unchecked Sendable` in the `Nexus` core target (`JSONValue` is the one documented exception)
 - All public symbols require `///` doc comments
 - Tests follow `test_<subject>_<scenario>_<expectation>` naming
 - Conventional commits: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `ci:`, `chore:`
@@ -1253,4 +1242,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide. Key points:
 
 ## License
 
-See the project repository for license details.
+Nexus is released under the [MIT License](LICENSE).

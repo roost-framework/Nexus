@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** the `NexusVapor` adapter, its `Vapor` package trait and the Vapor dependency. The adapter never called
+  the next responder, which made its own WebSocket route unreachable, and plugs had no access to Vapor's `Request`.
+  Hummingbird is the supported server.
+
+### Changed
+
+- **Breaking:** `Connection.respond(status:body:)` keeps the response headers already set by earlier plugs, as Plug's
+  `send_resp` does. A 404 from the router no longer drops CORS, cookie or request ID headers.
+- **Breaking:** typed assigns are stored under the fully qualified name of the key type. Two keys with the same short
+  name (`User.Key`, `Org.Key`) no longer read each other's value; code that read a typed assign through the string
+  dictionary must use `String(reflecting:)` for the key.
+- `JSONValue.int(_:)` and `intValue()` reject fractional numbers with a 400 instead of truncating them.
+- Nexus is now released under the MIT License.
+
+### Fixed
+
+- `JSONValue.int(_:)` and `intValue()` no longer crash the process on a number outside the `Int` range, such as
+  `1e300` in a request body.
+- The router's 405 response carries the `Allow` header that RFC 9110 requires.
+- `forward` now reaches the sub-router when the bare prefix carries a query string (`/api?x=1`) and when the prefix
+  contains a path parameter (`/orgs/:org`). Both used to return an empty 200.
+- The `debugger` page redacts `Cookie` and `Authorization` headers, sensitive query parameters and the session, and no
+  longer prints the query string in the request line.
+- The README install snippet names the package `Nexus`; `swift-nexus` did not resolve.
+
 ## [2.1.0] - 2026-10-07
 
 ### Changed
