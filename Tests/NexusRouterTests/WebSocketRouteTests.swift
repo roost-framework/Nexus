@@ -79,6 +79,7 @@ struct WebSocketRouteTests {
 
         #expect(route.openHandler == nil)
         #expect(route.closeHandler == nil)
+        #expect(route.pushHandler == nil)
     }
 }
 

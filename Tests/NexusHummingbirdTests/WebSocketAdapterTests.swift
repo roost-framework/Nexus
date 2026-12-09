@@ -89,6 +89,128 @@ struct WebSocketAdapterTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func test_webSocket_push_feedsARoomAndForgetsItsClients() async throws {
+        let hub = PubSub<WSMessage>()
+        let (heard, heardSignal) = AsyncStream<Void>.makeStream()
+        let route = WS(
+            "/ws/:room",
+            onUpgrade: { conn in
+                WSConnection(assigns: ["topic": "room:\(conn.params["room"] ?? "")"], send: { _ in })
+            },
+            onMessage: { ws, message in
+                // Everyone in the room but the sender.
+                await hub.broadcast(ws.assigns["topic"] as? String ?? "", message, except: ws.id)
+            },
+            push: { ws in
+                for await message in await hub.subscribe(ws.assigns["topic"] as? String ?? "", as: ws.id) {
+                    try await ws.send(message)
+                }
+            }
+        )
+
+        try await app(route).test(.live) { client in
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    try await client.ws("/ws/lobby") { inbound, _, _ in
+                        var messages = inbound.messages(maxSize: .max).makeAsyncIterator()
+                        let first = try await messages.next()
+                        heardSignal.yield()
+                        let second = try await messages.next()
+                        #expect(first == .text("hello"))
+                        #expect(second == .text("bye"))
+                    }
+                }
+                while await hub.subscriberCount("room:lobby") < 1 { try await Task.sleep(for: .milliseconds(5)) }
+                group.addTask {
+                    try await client.ws("/ws/lobby") { inbound, outbound, _ in
+                        try await outbound.write(.text("hello"))
+                        var messages = inbound.messages(maxSize: .max).makeAsyncIterator()
+                        // Its own "hello" does not come back.
+                        let first = try await messages.next()
+                        #expect(first == .text("bye"))
+                    }
+                }
+                while await hub.subscriberCount("room:lobby") < 2 { try await Task.sleep(for: .milliseconds(5)) }
+                for await _ in heard { break }
+                await hub.broadcast("room:lobby", .text("bye"))
+                try await group.waitForAll()
+            }
+            // Both clients hung up. Nothing unsubscribed them by hand.
+            while await hub.subscriberCount("room:lobby") != 0 { try await Task.sleep(for: .milliseconds(5)) }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func test_webSocket_pushReturns_closesTheConnection() async throws {
+        let route = WS("/ws/once", onUpgrade: upgrade, onMessage: { _, _ in }, push: { ws in
+            try await ws.send(.text("only"))
+        })
+
+        try await app(route).test(.live) { client in
+            let close = try await client.ws("/ws/once") { inbound, _, _ in
+                var messages = inbound.messages(maxSize: .max).makeAsyncIterator()
+                let only = try await messages.next()
+                let end = try await messages.next()
+                #expect(only == .text("only"))
+                #expect(end == nil)
+            }
+            #expect(close?.closeCode == .normalClosure)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func test_webSocket_pushThrows_closesAndCallsOnClose() async throws {
+        struct Broken: Error {}
+        let (closed, closedSignal) = AsyncStream<Void>.makeStream()
+        let route = WS(
+            "/ws/broken",
+            onUpgrade: upgrade,
+            onMessage: { _, _ in },
+            onClose: { _ in closedSignal.yield() },
+            push: { _ in throw Broken() }
+        )
+
+        try await app(route).test(.live) { client in
+            let close = try await client.ws("/ws/broken") { inbound, _, _ in
+                for try await _ in inbound.messages(maxSize: .max) {}
+            }
+            #expect(close?.closeCode == .unexpectedServerError)
+            for await _ in closed { break }
+        }
+    }
+
+    /// The Phoenix pattern: the page carries a token, the socket presents it in its URL.
+    @Test(.timeLimit(.minutes(1)))
+    func test_webSocket_signedToken_authorizesTheUpgrade() async throws {
+        let secret = Data(repeating: 7, count: 32)
+        let route = WS(
+            "/ws/me",
+            onUpgrade: { conn in
+                let user = try SignedToken.verify(
+                    conn.queryParams["token"] ?? "", as: Int.self, secret: secret, salt: "socket")
+                return WSConnection(assigns: ["user": user], send: { _ in })
+            },
+            onOpen: { ws in try await ws.send(.text("user \(ws.assigns["user"] as? Int ?? 0)")) },
+            onMessage: { _, _ in }
+        )
+        let token = try SignedToken.sign(42, secret: secret, salt: "socket")
+
+        try await app(route).test(.live) { client in
+            try await client.ws("/ws/me?token=\(token)") { inbound, _, _ in
+                var messages = inbound.messages(maxSize: .max).makeAsyncIterator()
+                let hello = try await messages.next()
+                #expect(hello == .text("user 42"))
+            }
+            await #expect(throws: (any Error).self) {
+                try await client.ws("/ws/me") { _, _, _ in }
+            }
+            await #expect(throws: (any Error).self) {
+                try await client.ws("/ws/me?token=forged") { _, _, _ in }
+            }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func test_webSocket_onOpenThrows_stillCallsOnClose() async throws {
         struct Refused: Error {}
         let (closed, closedSignal) = AsyncStream<Void>.makeStream()

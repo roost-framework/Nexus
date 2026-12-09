@@ -34,18 +34,21 @@ public typealias WSConnectHandler = @Sendable (Connection) async throws -> WSCon
 /// before its first message.
 ///
 /// The ``WSConnection`` it receives can send for as long as the connection
-/// is open, from any task. Keep it (in an actor of your own, for example) to
-/// push messages the client did not ask for, and forget it in the
-/// ``WSCloseHandler``. Throwing closes the connection.
+/// is open, from any task. Throwing closes the connection.
 ///
 /// This is the equivalent of `init/1` in Elixir's `WebSock`.
 ///
 /// ```swift
 /// let open: WSOpenHandler = { ws in
-///     await room.join(ws)
+///     await presence.join(ws.id)
 ///     try await ws.send(.text("welcome"))
 /// }
 /// ```
+///
+/// > Important: To send messages the client did not ask for, use a
+/// > ``WSPushHandler``. Keeping connections and awaiting `send` on each of
+/// > them in turn lets one client that stops reading hold back all the
+/// > others.
 public typealias WSOpenHandler = @Sendable (WSConnection) async throws -> Void
 
 /// A function called once when a WebSocket connection ends, whoever ended
@@ -57,7 +60,24 @@ public typealias WSOpenHandler = @Sendable (WSConnection) async throws -> Void
 ///
 /// ```swift
 /// let close: WSCloseHandler = { ws in
-///     await room.leave(ws)
+///     await presence.leave(ws.id)
 /// }
 /// ```
 public typealias WSCloseHandler = @Sendable (WSConnection) async -> Void
+
+/// A function that runs for as long as a WebSocket connection is open and
+/// sends it the messages the client did not ask for.
+///
+/// It starts after the ``WSOpenHandler``, next to the message loop, and is
+/// cancelled when the connection ends. When it returns, the server closes
+/// the connection: it has nothing more to send. When it throws, the server
+/// logs the error and closes the connection.
+///
+/// ```swift
+/// let push: WSPushHandler = { ws in
+///     for await message in await hub.subscribe("room:lobby", as: ws.id) {
+///         try await ws.send(message)
+///     }
+/// }
+/// ```
+public typealias WSPushHandler = @Sendable (WSConnection) async throws -> Void

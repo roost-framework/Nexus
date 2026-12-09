@@ -2,6 +2,7 @@ import Foundation
 import Hummingbird
 import HummingbirdCore
 import HummingbirdWebSocket
+import Logging
 import NIOCore
 import NIOWebSocket
 import Nexus
@@ -82,10 +83,11 @@ extension HTTPServerBuilder {
                 let messageHandler = route.messageHandler
                 let openHandler = route.openHandler
                 let closeHandler = route.closeHandler
+                let pushHandler = route.pushHandler
 
                 // Upgrade — bridge Hummingbird WS types to Nexus types
                 let handler: WebSocketDataHandler<HTTP1WebSocketUpgradeChannel.Context> = {
-                    inbound, outbound, _ in
+                    inbound, outbound, context in
 
                     let send: @Sendable (WSMessage) async throws -> Void = { message in
                         switch message {
@@ -106,26 +108,53 @@ extension HTTPServerBuilder {
                         }
                     }
 
-                    let finalWsConn = WSConnection(assigns: wsConn.assigns, send: send)
+                    let finalWsConn = WSConnection(id: wsConn.id, assigns: wsConn.assigns, send: send)
+                    let logger = context.logger
 
                     // The close handler runs however the connection ends.
                     let outcome: Result<Void, any Error>
                     do {
                         try await openHandler?(finalWsConn)
-                        for try await message in inbound.messages(maxSize: 1_048_576) {
-                            let nexusMessage: WSMessage
-                            switch message {
-                            case .text(let text):
-                                nexusMessage = .text(text)
-                            case .binary(let buffer):
-                                nexusMessage = .binary(Data(buffer.readableBytesView))
+                        try await withThrowingTaskGroup(of: Void.self) { group in
+                            if let pushHandler {
+                                // Pushes next to the message loop, for as long as the connection lives.
+                                group.addTask {
+                                    do {
+                                        try await pushHandler(finalWsConn)
+                                    } catch {
+                                        // The connection ended first: nothing to report.
+                                        guard !Task.isCancelled, !(error is CancellationError) else { return }
+                                        logger.error(
+                                            "Nexus WebSocket push handler failed",
+                                            metadata: ["error": "\(String(reflecting: error))"]
+                                        )
+                                        try? await outbound.close(.unexpectedServerError, reason: nil)
+                                        return
+                                    }
+                                    // Nothing left to push, so the connection has served its purpose.
+                                    guard !Task.isCancelled else { return }
+                                    try? await outbound.close(.normalClosure, reason: nil)
+                                }
                             }
-                            do {
-                                try await messageHandler(finalWsConn, nexusMessage)
-                            } catch {
-                                // Handler errors don't crash the server.
-                                // The connection remains open for subsequent messages.
+                            for try await message in inbound.messages(maxSize: 1_048_576) {
+                                let nexusMessage: WSMessage
+                                switch message {
+                                case .text(let text):
+                                    nexusMessage = .text(text)
+                                case .binary(let buffer):
+                                    nexusMessage = .binary(Data(buffer.readableBytesView))
+                                }
+                                do {
+                                    try await messageHandler(finalWsConn, nexusMessage)
+                                } catch {
+                                    // A failed message does not end the connection, but it is not silent.
+                                    logger.error(
+                                        "Nexus WebSocket message handler failed",
+                                        metadata: ["error": "\(String(reflecting: error))"]
+                                    )
+                                }
                             }
+                            group.cancelAll()
                         }
                         outcome = .success(())
                     } catch {

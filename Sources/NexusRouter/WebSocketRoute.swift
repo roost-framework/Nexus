@@ -3,7 +3,7 @@ import Nexus
 /// A WebSocket route that pairs a path pattern with upgrade and message
 /// handlers.
 ///
-/// Created via the ``WS(_:onUpgrade:onOpen:onMessage:onClose:)`` builder function.
+/// Created via the ``WS(_:onUpgrade:onOpen:onMessage:onClose:push:)`` builder function.
 /// WebSocket routes are registered separately from HTTP routes and handled
 /// by the server adapter's WebSocket upgrade mechanism.
 public struct WSRoute: Sendable {
@@ -28,6 +28,10 @@ public struct WSRoute: Sendable {
     /// Called once when the connection ends.
     public let closeHandler: WSCloseHandler?
 
+    /// Runs while the connection is open, to send what the client did not
+    /// ask for.
+    public let pushHandler: WSPushHandler?
+
     /// Creates a WebSocket route.
     ///
     /// - Parameters:
@@ -38,12 +42,15 @@ public struct WSRoute: Sendable {
     ///     established. Defaults to `nil`.
     ///   - closeHandler: The handler that runs once the connection has ended.
     ///     Defaults to `nil`.
+    ///   - pushHandler: The handler that runs while the connection is open
+    ///     and pushes messages to the client. Defaults to `nil`.
     public init(
         path: String,
         connectHandler: @escaping WSConnectHandler,
         messageHandler: @escaping WSHandler,
         openHandler: WSOpenHandler? = nil,
-        closeHandler: WSCloseHandler? = nil
+        closeHandler: WSCloseHandler? = nil,
+        pushHandler: WSPushHandler? = nil
     ) {
         self.path = path
         self.pattern = PathPattern(path)
@@ -51,6 +58,7 @@ public struct WSRoute: Sendable {
         self.messageHandler = messageHandler
         self.openHandler = openHandler
         self.closeHandler = closeHandler
+        self.pushHandler = pushHandler
     }
 
     /// Attempts to match the given request path against this route's pattern.
@@ -73,9 +81,10 @@ public struct WSRoute: Sendable {
 /// established connection.
 ///
 /// `onOpen` and `onClose` bracket the connection: `onOpen` runs once before
-/// the first message, `onClose` once after the connection has ended. Keep the
-/// ``WSConnection`` given to `onOpen` to send messages the client did not
-/// ask for.
+/// the first message, `onClose` once after the connection has ended.
+///
+/// `push` runs for as long as the connection is open, to send messages the
+/// client did not ask for; the connection is closed when it returns.
 ///
 /// ```swift
 /// WS("/ws/echo") { conn in
@@ -93,19 +102,23 @@ public struct WSRoute: Sendable {
 ///   - onOpen: Called once when the connection is established. Defaults to `nil`.
 ///   - onMessage: Called for each incoming WebSocket message.
 ///   - onClose: Called once when the connection has ended. Defaults to `nil`.
+///   - push: Runs while the connection is open and sends messages to the
+///     client. Defaults to `nil`.
 /// - Returns: A ``WSRoute`` that can be registered with the server adapter.
 public func WS(
     _ path: String,
     onUpgrade: @escaping WSConnectHandler,
     onOpen: WSOpenHandler? = nil,
     onMessage: @escaping WSHandler,
-    onClose: WSCloseHandler? = nil
+    onClose: WSCloseHandler? = nil,
+    push: WSPushHandler? = nil
 ) -> WSRoute {
     WSRoute(
         path: path,
         connectHandler: onUpgrade,
         messageHandler: onMessage,
         openHandler: onOpen,
-        closeHandler: onClose
+        closeHandler: onClose,
+        pushHandler: push
     )
 }

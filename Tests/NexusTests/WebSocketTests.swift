@@ -59,6 +59,16 @@ struct WebSocketTests {
         #expect(ws.assigns["b"] == nil)
     }
 
+    @Test("WSConnection has an identity that assign keeps")
+    func test_wsConnection_idSurvivesAssign() {
+        let ws = WSConnection(send: { _ in })
+        let other = WSConnection(send: { _ in })
+
+        #expect(ws.id != other.id)
+        #expect(ws.assign(key: "a", value: 1).id == ws.id)
+        #expect(WSConnection(id: "chosen", send: { _ in }).id == "chosen")
+    }
+
     @Test("WSConnection send function is callable")
     func test_wsConnection_sendIsCalled() async throws {
         let sent = MessageCollector()

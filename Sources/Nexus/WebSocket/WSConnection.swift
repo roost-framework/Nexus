@@ -14,6 +14,12 @@ import Foundation
 /// ```
 public struct WSConnection: Sendable {
 
+    /// Identifies this connection for as long as it lives.
+    ///
+    /// Use it to recognise a connection among others, for example to leave
+    /// the sender out of a ``PubSub/broadcast(_:_:except:)``.
+    public let id: String
+
     /// Key–value store carried over from the HTTP ``Connection/assigns``
     /// and/or set during the upgrade handler.
     public var assigns: [String: any Sendable]
@@ -24,13 +30,16 @@ public struct WSConnection: Sendable {
     /// Creates a WebSocket connection.
     ///
     /// - Parameters:
+    ///   - id: The connection's identity. Defaults to a new UUID.
     ///   - assigns: Initial assigns, typically propagated from the HTTP
     ///     connection that initiated the upgrade.
     ///   - send: The function used to write messages to the client.
     public init(
+        id: String = UUID().uuidString,
         assigns: [String: any Sendable] = [:],
         send: @escaping @Sendable (WSMessage) async throws -> Void
     ) {
+        self.id = id
         self.assigns = assigns
         self.send = send
     }
@@ -44,6 +53,6 @@ public struct WSConnection: Sendable {
     public func assign(key: String, value: some Sendable) -> WSConnection {
         var newAssigns = assigns
         newAssigns[key] = value
-        return WSConnection(assigns: newAssigns, send: send)
+        return WSConnection(id: id, assigns: newAssigns, send: send)
     }
 }
