@@ -7,14 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `WS(_:onUpgrade:onOpen:onMessage:onClose:)` and `WSRoute` take two optional lifecycle handlers, the equivalents of
+  `init/1` and `terminate/2` in Elixir's `WebSock`. `onOpen` runs once when the connection is established and receives
+  a `WSConnection` that can send from any task, so a server can push messages the client did not ask for. `onClose`
+  runs once when the connection has ended. Until now a handler could only send while answering a message, and was
+  never told that the client had left.
+
 ### Removed
 
 - **Breaking:** the `NexusVapor` adapter, its `Vapor` package trait and the Vapor dependency. The adapter never called
   the next responder, which made its own WebSocket route unreachable, and plugs had no access to Vapor's `Request`.
   Hummingbird is the supported server.
+- **Breaking:** the SwiftCheck generators in `NexusTest`: the `Arbitrary` conformances of `Connection`, `HTTPRequest`,
+  `HTTPRequest.Method` and `HTTPField`, and the `Gen` helpers. They made every package that depends on Nexus fetch
+  SwiftCheck, and exported conformances for types `NexusTest` does not own. `NexusTest` now depends only on `Nexus` and
+  `swift-http-types`.
 
 ### Changed
 
+- `NexusHummingbird` and its dependencies sit behind the new `Hummingbird` package trait, which is on by default. A
+  package that only uses `Nexus`, `NexusRouter` or `NexusTest` can depend on Nexus with `traits: []`; SwiftPM then
+  fetches 4 packages instead of 31.
 - **Breaking:** `Connection.respond(status:body:)` keeps the response headers already set by earlier plugs, as Plug's
   `send_resp` does. A 404 from the router no longer drops CORS, cookie or request ID headers.
 - **Breaking:** typed assigns are stored under the fully qualified name of the key type. Two keys with the same short
