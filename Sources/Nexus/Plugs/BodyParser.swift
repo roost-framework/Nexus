@@ -21,17 +21,61 @@ public struct BodyParserConfig: Sendable {
     /// Defaults to `nil` (no additional limit beyond the adapter's).
     public var maxBodySize: Int?
 
+    /// The content types that may go through unparsed. A request whose
+    /// content type no parser handles and this list does not match is
+    /// answered 415.
+    ///
+    /// An entry is a media type (`"text/plain"`), a whole type (`"text/*"`)
+    /// or `"*/*"`. `nil`, the default, lets every content type through; an
+    /// empty list lets none through, which is the default of `Plug.Parsers`.
+    public var pass: [String]?
+
+    /// Whether a body its parser cannot read (invalid JSON, a form that is
+    /// not UTF-8, multipart without a boundary) is answered 400. Defaults to
+    /// `false`: such a body passes through unparsed.
+    public var rejectMalformed: Bool
+
     /// Creates a body parser configuration.
     ///
     /// - Parameters:
     ///   - parsers: The content types to parse. Defaults to JSON, URL-encoded, and multipart.
     ///   - maxBodySize: Optional size limit. Bodies exceeding this are rejected with 413.
+    ///   - pass: The content types that may go through unparsed; any other
+    ///     that no parser handles is rejected with 415. Defaults to `nil`,
+    ///     which lets every content type through.
+    ///   - rejectMalformed: Whether a body its parser cannot read is rejected
+    ///     with 400. Defaults to `false`.
     public init(
         parsers: Set<BodyParserType> = [.json, .urlEncoded, .multipart],
-        maxBodySize: Int? = nil
+        maxBodySize: Int? = nil,
+        pass: [String]? = nil,
+        rejectMalformed: Bool = false
     ) {
         self.parsers = parsers
         self.maxBodySize = maxBodySize
+        self.pass = pass
+        self.rejectMalformed = rejectMalformed
+    }
+
+    /// The behaviour of `Plug.Parsers`: 400 for a body that cannot be read,
+    /// 415 for a content type that no parser handles and `pass` does not
+    /// list, 413 over `maxBodySize`.
+    ///
+    /// ```swift
+    /// let app = pipeline([bodyParser(.strict(pass: ["text/*"])), router.callAsFunction])
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - parsers: The content types to parse. Defaults to JSON, URL-encoded, and multipart.
+    ///   - maxBodySize: The size limit. Defaults to 8 MB, as in `Plug.Parsers`.
+    ///   - pass: The content types that may go through unparsed. Defaults to none.
+    /// - Returns: A strict configuration.
+    public static func strict(
+        parsers: Set<BodyParserType> = [.json, .urlEncoded, .multipart],
+        maxBodySize: Int = 8_000_000,
+        pass: [String] = []
+    ) -> BodyParserConfig {
+        BodyParserConfig(parsers: parsers, maxBodySize: maxBodySize, pass: pass, rejectMalformed: true)
     }
 }
 
@@ -72,6 +116,16 @@ public func bodyParser(_ config: BodyParserConfig = .init()) -> Plug {
             return conn
         }
 
+        let contentType = conn.request.headerFields[.contentType]
+        let lowered = contentType?.lowercased()
+        let parser = lowered.flatMap { type in config.parsers.first { type.contains($0.mediaType) } }
+
+        // A content type nobody handles is refused before the body is read,
+        // unless the configuration lets it pass.
+        if parser == nil, let lowered, let pass = config.pass, !isMediaType(lowered, listedIn: pass) {
+            return conn.respond(status: .unsupportedMediaType, body: .string("Unsupported Media Type"))
+        }
+
         // Must have a buffered body
         guard case .buffered(let data) = conn.requestBody else {
             return conn
@@ -90,42 +144,54 @@ public func bodyParser(_ config: BodyParserConfig = .init()) -> Plug {
             return conn
         }
 
-        guard let contentType = conn.request.headerFields[.contentType]?.lowercased() else {
+        // An unreadable body passes through unparsed, or is refused when asked.
+        let unreadable = config.rejectMalformed && !data.isEmpty
+            ? conn.respond(status: .badRequest, body: .string("Bad Request"))
+            : conn
+
+        switch parser {
+        case .json:
+            guard let parsed = try? JSONSerialization.jsonObject(with: data) else { return unreadable }
+            return conn.assign(ParsedJSONKey.self, value: JSONValue(parsed))
+
+        case .urlEncoded:
+            guard let body = String(data: data, encoding: .utf8) else { return unreadable }
+            return conn.assign(BodyParamsKey.self, value: parseURLEncoded(body, decodePlus: true))
+
+        case .multipart:
+            guard let boundary = MultipartParser.extractBoundary(from: contentType ?? ""),
+                let result = try? MultipartParser.parse(data: data, boundary: boundary)
+            else { return unreadable }
+            return conn
+                .assign(BodyParamsKey.self, value: result.fields)
+                .assign(UploadedFilesKey.self, value: result.files)
+
+        case nil:
             return conn
         }
+    }
+}
 
-        // JSON
-        if contentType.contains("application/json"), config.parsers.contains(.json) {
-            if let parsed = try? JSONSerialization.jsonObject(with: data) {
-                return conn.assign(ParsedJSONKey.self, value: JSONValue(parsed))
-            }
-            return conn
+extension BodyParserType {
+    /// The media type this parser handles, as it appears in `Content-Type`.
+    fileprivate var mediaType: String {
+        switch self {
+        case .json: "application/json"
+        case .urlEncoded: "application/x-www-form-urlencoded"
+        case .multipart: "multipart/form-data"
         }
+    }
+}
 
-        // URL-encoded form
-        if contentType.contains("application/x-www-form-urlencoded"),
-           config.parsers.contains(.urlEncoded) {
-            if let body = String(data: data, encoding: .utf8) {
-                let params = parseURLEncoded(body, decodePlus: true)
-                return conn.assign(BodyParamsKey.self, value: params)
-            }
-            return conn
-        }
-
-        // Multipart
-        if contentType.contains("multipart/form-data"), config.parsers.contains(.multipart) {
-            let fullContentType = conn.request.headerFields[.contentType] ?? ""
-            guard let boundary = MultipartParser.extractBoundary(from: fullContentType) else {
-                return conn
-            }
-            if let result = try? MultipartParser.parse(data: data, boundary: boundary) {
-                var updated = conn.assign(BodyParamsKey.self, value: result.fields)
-                updated = updated.assign(UploadedFilesKey.self, value: result.files)
-                return updated
-            }
-            return conn
-        }
-
-        return conn
+/// Whether a `Content-Type` value matches one of the `pass` entries: the
+/// exact media type, `type/*`, or `*/*`.
+private func isMediaType(_ contentType: String, listedIn pass: [String]) -> Bool {
+    let mediaType = contentType.split(separator: ";", maxSplits: 1).first.map {
+        $0.trimmingCharacters(in: .whitespaces)
+    } ?? ""
+    let type = mediaType.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+    return pass.contains { entry in
+        let entry = entry.lowercased()
+        return entry == "*/*" || entry == mediaType || entry == type + "/*"
     }
 }

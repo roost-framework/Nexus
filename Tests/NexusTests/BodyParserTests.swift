@@ -122,6 +122,107 @@ struct BodyParserTests {
         #expect(!result.isHalted)
     }
 
+    // MARK: - Opt-in strictness (Plug.Parsers parity)
+
+    @Test("rejectMalformed answers 400 to a body its parser cannot read", arguments: [
+        ("application/json", Data(#"{"name": "#.utf8)),
+        ("application/x-www-form-urlencoded", Data([0x61, 0x3D, 0xFF, 0xFE])),
+        ("multipart/form-data", Data("no boundary".utf8)),
+    ])
+    func test_bodyParser_rejectMalformed_unreadableBody_returns400(contentType: String, body: Data) async throws {
+        let strict = bodyParser(BodyParserConfig(rejectMalformed: true))
+        let conn = try await strict(makeConn(contentType: contentType, body: body))
+        #expect(conn.response.status == .badRequest)
+        #expect(conn.isHalted)
+
+        let lenient = try await bodyParser()(makeConn(contentType: contentType, body: body))
+        #expect(!lenient.isHalted)
+        #expect(lenient.response.status == .ok)
+    }
+
+    @Test("rejectMalformed leaves readable and empty bodies alone")
+    func test_bodyParser_rejectMalformed_readableOrEmptyBody_isNotRejected() async throws {
+        let strict = bodyParser(BodyParserConfig(rejectMalformed: true))
+
+        let json = try await strict(makeConn(contentType: "application/json", body: Data(#"{"key":"val"}"#.utf8)))
+        #expect(try json.parsedJSON?.string("key") == "val")
+
+        let form = try await strict(makeConn(contentType: "application/x-www-form-urlencoded", body: Data("a=1".utf8)))
+        #expect(form.bodyParams["a"] == "1")
+
+        let empty = try await strict(makeConn(contentType: "application/json", body: Data()))
+        #expect(!empty.isHalted)
+    }
+
+    @Test("pass answers 415 to a content type no parser handles and pass does not list")
+    func test_bodyParser_pass_unlistedContentType_returns415() async throws {
+        let plug = bodyParser(BodyParserConfig(pass: []))
+        let conn = try await plug(makeConn(contentType: "application/xml", body: Data("<root/>".utf8)))
+        #expect(conn.response.status == .unsupportedMediaType)
+        #expect(conn.isHalted)
+    }
+
+    @Test("pass lets listed content types through", arguments: [
+        ["application/xml"], ["application/*"], ["*/*"], ["text/html", "APPLICATION/XML"],
+    ])
+    func test_bodyParser_pass_listedContentType_passesThrough(pass: [String]) async throws {
+        let plug = bodyParser(BodyParserConfig(pass: pass))
+        let conn = try await plug(makeConn(contentType: "Application/XML; charset=utf-8", body: Data("<root/>".utf8)))
+        #expect(!conn.isHalted)
+        #expect(conn.response.status == .ok)
+    }
+
+    @Test("pass never refuses a content type a parser handles")
+    func test_bodyParser_pass_handledContentType_isParsed() async throws {
+        let plug = bodyParser(BodyParserConfig(pass: []))
+        let conn = try await plug(makeConn(contentType: "application/json", body: Data(#"{"key":"val"}"#.utf8)))
+        #expect(try conn.parsedJSON?.string("key") == "val")
+    }
+
+    @Test("pass refuses a content type whose parser is switched off")
+    func test_bodyParser_pass_disabledParser_returns415() async throws {
+        let plug = bodyParser(BodyParserConfig(parsers: [.urlEncoded], pass: []))
+        let conn = try await plug(makeConn(contentType: "application/json", body: Data(#"{"key":"val"}"#.utf8)))
+        #expect(conn.response.status == .unsupportedMediaType)
+    }
+
+    @Test("pass refuses on the content type alone, before reading the body")
+    func test_bodyParser_pass_unlistedContentTypeWithoutBody_returns415() async throws {
+        var request = HTTPRequest(method: .post, scheme: "https", authority: "example.com", path: "/")
+        request.headerFields[.contentType] = "application/xml"
+        let conn = try await bodyParser(BodyParserConfig(pass: []))(Connection(request: request))
+        #expect(conn.response.status == .unsupportedMediaType)
+    }
+
+    @Test("pass ignores requests without a content type and methods that carry no body")
+    func test_bodyParser_pass_noContentTypeOrBodilessMethod_passesThrough() async throws {
+        let plug = bodyParser(BodyParserConfig(pass: []))
+
+        let request = HTTPRequest(method: .post, scheme: "https", authority: "example.com", path: "/")
+        let untyped = try await plug(Connection(request: request, requestBody: .buffered(Data("data".utf8))))
+        #expect(!untyped.isHalted)
+
+        let get = try await plug(makeConn(method: .get, contentType: "application/xml", body: Data("<root/>".utf8)))
+        #expect(!get.isHalted)
+    }
+
+    @Test("strict is the behaviour of Plug.Parsers")
+    func test_bodyParser_strict_rejectsLikePlugParsers() async throws {
+        let plug = bodyParser(.strict(pass: ["text/*"]))
+
+        let malformed = try await plug(makeConn(contentType: "application/json", body: Data("{".utf8)))
+        #expect(malformed.response.status == .badRequest)
+
+        let unsupported = try await plug(makeConn(contentType: "application/xml", body: Data("<root/>".utf8)))
+        #expect(unsupported.response.status == .unsupportedMediaType)
+
+        let passed = try await plug(makeConn(contentType: "text/plain", body: Data("hello".utf8)))
+        #expect(!passed.isHalted)
+
+        let tooLarge = try await plug(makeConn(contentType: "application/json", body: Data(count: 8_000_001)))
+        #expect(tooLarge.response.status == .contentTooLarge)
+    }
+
     // MARK: - Oversized Body
 
     @Test("Oversized body returns 413")
