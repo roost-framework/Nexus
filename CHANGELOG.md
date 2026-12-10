@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the pieces it is built from.
 - `SignedToken.encrypt` and `SignedToken.decrypt`, for a token whose value the client must not read.
 - `SessionConfig.encrypt` encrypts the session cookie as well as signing it.
+- `Connection.nestedParams`, every parameter of the request as one tree, the equivalent of `conn.params` in Plug.
+  Bracket notation is decoded as `Plug.Conn.Query` does: `user[name]=Ada` nests an object and `ids[]=1` appends to a
+  list. A JSON body contributes its top-level keys; the body wins over the query string and path parameters win over
+  both.
+- `bodyParser` can be as strict as `Plug.Parsers`. `BodyParserConfig.pass` lists the content types that may go through
+  unparsed, and any other that no parser handles is answered 415. `BodyParserConfig.rejectMalformed` answers 400 to a
+  body its parser cannot read. `BodyParserConfig.strict()` turns both on with an 8 MB limit. The default stays lenient.
 
 ### Changed
 

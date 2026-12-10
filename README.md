@@ -607,6 +607,45 @@ POST("/login") { conn in
 }
 ```
 
+#### Nested Parameters
+
+`nestedParams` is every parameter of the request as one tree, the equivalent of `conn.params` in Plug. Bracket
+notation in the query string and in form bodies is decoded as `Plug.Conn.Query` does: `user[name]=Ada` nests an
+object, `ids[]=1` appends to a list. A JSON body contributes its top-level keys. The body wins over the query string,
+and path parameters win over both.
+
+```swift
+// POST /users?notify=1   user[name]=Ada&user[roles][]=admin&user[roles][]=dev
+POST("/users") { conn in
+    let user = try conn.nestedParams.object("user")
+    let name = try user.string("name")                             // "Ada"
+    let roles = try user.array("roles").map { try $0.stringValue() }  // ["admin", "dev"]
+    return try conn.json(value: ["name": name, "roles": roles.joined(separator: ",")])
+}
+```
+
+The accessors throw a 400 `NexusHTTPError` for a missing key or a value of another shape, so reading the parameters a
+handler needs also validates them. Multipart fields are included once `bodyParser()` has run.
+
+#### Parsing the Body
+
+`bodyParser()` parses JSON, URL-encoded and multipart bodies by `Content-Type` and stores the result in
+`conn.parsedJSON`, `conn.bodyParams` and `conn.uploadedFiles`. By default it is lenient: a body it cannot read, or a
+content type it does not know, passes through unparsed. `.strict()` is the behaviour of `Plug.Parsers`:
+
+```swift
+let app = pipeline([
+    bodyParser(.strict(pass: ["text/*"])),
+    router.callAsFunction,
+])
+// invalid JSON                         -> 400
+// Content-Type: application/xml        -> 415 (not parsed, not listed in `pass`)
+// Content-Type: text/plain             -> passes through
+// a body over 8 MB                     -> 413
+```
+
+`pass` and `rejectMalformed` are also plain options of `BodyParserConfig`, to turn on one without the other.
+
 ### Cookies
 
 #### Reading Request Cookies
