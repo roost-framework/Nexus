@@ -45,6 +45,35 @@ struct RequestIdTests {
         let result = try await plug(makeConnection())
         #expect(result.assigns["request_id"] as? String == "fixed-id-123")
     }
+
+    private func inbound(_ id: String, header: String = "X-Request-Id") -> Connection {
+        var conn = makeConnection()
+        conn.request.headerFields[HTTPField.Name(header)!] = id
+        return conn
+    }
+
+    @Test(arguments: [20, 36, 200])
+    func test_requestId_inboundIdOfValidLength_isReused(length: Int) async throws {
+        let id = String(repeating: "a", count: length)
+        let result = try await requestId(generator: { "generated" })(inbound(id))
+        #expect(result.requestId == id)
+        #expect(result.response.headerFields[HTTPField.Name("X-Request-Id")!] == id)
+    }
+
+    @Test(arguments: [1, 19, 201])
+    func test_requestId_inboundIdOfInvalidLength_isReplaced(length: Int) async throws {
+        let id = String(repeating: "a", count: length)
+        let result = try await requestId(generator: { "generated" })(inbound(id))
+        #expect(result.requestId == "generated")
+    }
+
+    @Test func test_requestId_customHeader_isReadAndWritten() async throws {
+        let id = "trace-0123456789-abcdef"
+        let plug = requestId(generator: { "generated" }, headerName: "X-Trace-Id")
+        let result = try await plug(inbound(id, header: "X-Trace-Id"))
+        #expect(result.requestId == id)
+        #expect(result.response.headerFields[HTTPField.Name("X-Trace-Id")!] == id)
+    }
 }
 
 // MARK: - RequestLogger Tests
