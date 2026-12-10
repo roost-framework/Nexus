@@ -43,6 +43,10 @@ public struct StaticFilesConfig: Sendable {
     /// `ETag` and may be cached for good.
     public var cacheControlForVsnRequests: String
 
+    /// Extra response headers for every file served, such as
+    /// `Access-Control-Allow-Origin` for fonts loaded from another origin.
+    public var headers: HTTPFields
+
     /// Creates a static files configuration.
     ///
     /// - Parameters:
@@ -58,6 +62,7 @@ public struct StaticFilesConfig: Sendable {
     ///     `ETag`. Defaults to `"public"`.
     ///   - cacheControlForVsnRequests: `Cache-Control` for `?vsn=` requests.
     ///     Defaults to `"public, max-age=31536000"`.
+    ///   - headers: Extra response headers for served files. Defaults to none.
     public init(
         at: String,
         from: String,
@@ -67,7 +72,8 @@ public struct StaticFilesConfig: Sendable {
         gzip: Bool = false,
         brotli: Bool = false,
         cacheControlForETags: String = "public",
-        cacheControlForVsnRequests: String = "public, max-age=31536000"
+        cacheControlForVsnRequests: String = "public, max-age=31536000",
+        headers: HTTPFields = [:]
     ) {
         // Normalize: strip trailing slash from prefix
         self.at = at.hasSuffix("/") ? String(at.dropLast()) : at
@@ -81,6 +87,7 @@ public struct StaticFilesConfig: Sendable {
         self.brotli = brotli
         self.cacheControlForETags = cacheControlForETags
         self.cacheControlForVsnRequests = cacheControlForVsnRequests
+        self.headers = headers
     }
 }
 
@@ -246,6 +253,9 @@ public func staticFiles(_ config: StaticFilesConfig) -> Plug {
             }
         }
         served.response.headerFields[.acceptRanges] = "bytes"
+        for field in config.headers {
+            served.response.headerFields[field.name] = field.value
+        }
 
         var status = HTTPResponse.Status.ok
         var offset = 0

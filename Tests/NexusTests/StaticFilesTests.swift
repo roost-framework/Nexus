@@ -449,4 +449,18 @@ struct StaticFilesTests {
         #expect(result.response.headerFields[.eTag] != nil)
         if case .empty = result.responseBody {} else { Issue.record("HEAD carries no body") }
     }
+
+    @Test func test_staticFiles_headers_areSetOnServedFilesOnly() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let config = StaticFilesConfig(at: "/static", from: dir, headers: [.accessControlAllowOrigin: "*"])
+        let plug = staticFiles(config)
+
+        let served = try await plug(buildConn(path: "/static/style.css"))
+        #expect(served.response.headerFields[.accessControlAllowOrigin] == "*")
+
+        let missing = try await plug(buildConn(path: "/static/missing.css"))
+        #expect(missing.response.headerFields[.accessControlAllowOrigin] == nil)
+    }
 }
