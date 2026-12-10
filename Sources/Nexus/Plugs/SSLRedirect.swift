@@ -1,32 +1,64 @@
 import HTTPTypes
 
-/// A plug that redirects HTTP requests to HTTPS.
+/// A plug that forces HTTPS and enables HSTS, like `Plug.SSL`.
 ///
-/// Checks the request scheme — if it is not `"https"`, responds with
-/// a 301 Moved Permanently redirect to the HTTPS equivalent URL.
+/// A request that is not `"https"` is redirected to the same location over
+/// HTTPS: 301 for `GET` and `HEAD`, 307 for every other method, so that the
+/// client repeats the request with its method and body. The redirect drops
+/// the port, because HSTS expects HTTPS on 443; pass `host` to choose another.
+///
+/// A request that is already `"https"` passes through with a
+/// `Strict-Transport-Security` header, which tells the browser to never use
+/// plain HTTP for this host again.
+///
+/// > Warning: A browser remembers HSTS for `expires` seconds and there is no
+/// > practical way to take it back. Start with a short `expires`, or pass
+/// > `hsts: false`, until HTTPS is known to work for every visitor.
 ///
 /// ```swift
-/// let app = pipeline([sslRedirect(), logger, router])
+/// let app = pipeline([sslRedirect(excludePaths: ["/health"]), logger, router])
 /// ```
 ///
-/// - Parameter host: Override the host in the redirect URL. If `nil`,
-///   uses the request's authority. Useful behind reverse proxies.
+/// Behind a proxy that terminates TLS, run ``rewriteOn(_:)`` first so the
+/// scheme reflects the original request.
+///
+/// - Parameters:
+///   - host: The host to redirect to. Defaults to the request's host.
+///   - hsts: Whether HTTPS responses carry `Strict-Transport-Security`.
+///     Defaults to `true`.
+///   - expires: The HSTS lifetime in seconds. Defaults to one year.
+///   - subdomains: Whether HSTS also covers subdomains. Defaults to `false`.
+///   - preload: Whether to ask for inclusion in browsers' HSTS preload lists.
+///     Defaults to `false`.
+///   - excludeHosts: Hosts that are neither redirected nor given HSTS.
+///     Defaults to `localhost` and `127.0.0.1`; a custom set replaces them.
+///   - excludePaths: Request paths that are neither redirected nor given
+///     HSTS, such as a health check called over plain HTTP.
 /// - Returns: A plug that enforces HTTPS.
-public func sslRedirect(host: String? = nil) -> Plug {
-    { conn in
-        guard conn.request.scheme != "https" else {
-            return conn
-        }
-
-        let targetHost = host ?? conn.request.authority ?? "localhost"
-        let path = conn.request.path ?? "/"
-        let location = "https://\(targetHost)\(path)"
+public func sslRedirect(
+    host: String? = nil,
+    hsts: Bool = true,
+    expires: Int = 31_536_000,
+    subdomains: Bool = false,
+    preload: Bool = false,
+    excludeHosts: Set<String> = ["localhost", "127.0.0.1"],
+    excludePaths: Set<String> = []
+) -> Plug {
+    let hstsValue = "max-age=\(expires)" + (preload ? "; preload" : "") + (subdomains ? "; includeSubDomains" : "")
+    return { conn in
+        if let requestHost = conn.host, excludeHosts.contains(requestHost.lowercased()) { return conn }
+        if excludePaths.contains(conn.requestPath) { return conn }
 
         var copy = conn
-        copy.response.status = .movedPermanently
-        if let locationField = HTTPField.Name("Location") {
-            copy.response.headerFields[locationField] = location
+        guard conn.request.scheme != "https" else {
+            if hsts { copy.response.headerFields[.strictTransportSecurity] = hstsValue }
+            return copy
         }
+
+        let requestHost = conn.host.map { $0.contains(":") ? "[\($0)]" : $0 }
+        let isSafe = conn.request.method == .get || conn.request.method == .head
+        copy.response.status = isSafe ? .movedPermanently : .temporaryRedirect
+        copy.response.headerFields[.location] = "https://\(host ?? requestHost ?? "localhost")\(conn.request.path ?? "/")"
         copy.responseBody = .empty
         copy.isHalted = true
         return copy

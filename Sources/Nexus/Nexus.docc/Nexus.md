@@ -62,7 +62,9 @@ let app = pipeline([
 - ``requestId(generator:headerName:)``
 - ``corsPlug(_:)``
 - ``basicAuth(realm:validate:)``
-- ``sslRedirect(host:)``
+- ``basicAuth(username:password:realm:)``
+- ``encodeBasicAuth(username:password:)``
+- ``sslRedirect(host:hsts:expires:subdomains:preload:excludeHosts:excludePaths:)``
 - ``rescueErrors(_:)``
 - ``PipelineError``
 

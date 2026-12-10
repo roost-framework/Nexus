@@ -5,9 +5,13 @@ import HTTPTypes
 @Suite("SSLRedirect Plug")
 struct SSLRedirectTests {
 
-    private func makeConnection(scheme: String = "http", path: String = "/") -> Connection {
-        let request = HTTPRequest(method: .get, scheme: scheme, authority: "example.com", path: path)
-        return Connection(request: request)
+    private func makeConnection(
+        method: HTTPRequest.Method = .get,
+        scheme: String = "http",
+        authority: String = "example.com",
+        path: String = "/"
+    ) -> Connection {
+        Connection(request: HTTPRequest(method: method, scheme: scheme, authority: authority, path: path))
     }
 
     @Test("test_sslRedirect_httpRequest_redirectsToHttps")
@@ -33,5 +37,69 @@ struct SSLRedirectTests {
         let result = try await plug(makeConnection(scheme: "http", path: "/health"))
         let location = result.response.headerFields[HTTPField.Name("Location")!]
         #expect(location == "https://api.example.com/health")
+    }
+
+    @Test func test_sslRedirect_https_setsHSTS() async throws {
+        let result = try await sslRedirect()(makeConnection(scheme: "https"))
+        #expect(result.response.headerFields[.strictTransportSecurity] == "max-age=31536000")
+    }
+
+    @Test func test_sslRedirect_hstsOptions_areAppended() async throws {
+        let plug = sslRedirect(expires: 60, subdomains: true, preload: true)
+        let result = try await plug(makeConnection(scheme: "https"))
+        #expect(result.response.headerFields[.strictTransportSecurity] == "max-age=60; preload; includeSubDomains")
+    }
+
+    @Test func test_sslRedirect_hstsDisabled_setsNoHeader() async throws {
+        let result = try await sslRedirect(hsts: false)(makeConnection(scheme: "https"))
+        #expect(result.response.headerFields[.strictTransportSecurity] == nil)
+    }
+
+    @Test func test_sslRedirect_http_setsNoHSTS() async throws {
+        let result = try await sslRedirect()(makeConnection(scheme: "http"))
+        #expect(result.response.headerFields[.strictTransportSecurity] == nil)
+    }
+
+    @Test(arguments: [HTTPRequest.Method.get, .head])
+    func test_sslRedirect_safeMethod_redirectsWith301(method: HTTPRequest.Method) async throws {
+        let result = try await sslRedirect()(makeConnection(method: method))
+        #expect(result.response.status == .movedPermanently)
+    }
+
+    @Test(arguments: [HTTPRequest.Method.post, .put, .patch, .delete])
+    func test_sslRedirect_otherMethod_redirectsWith307(method: HTTPRequest.Method) async throws {
+        let result = try await sslRedirect()(makeConnection(method: method, path: "/orders?id=1"))
+        #expect(result.response.status == .temporaryRedirect)
+        #expect(result.response.headerFields[.location] == "https://example.com/orders?id=1")
+        #expect(result.isHalted)
+    }
+
+    @Test(arguments: ["localhost", "localhost:4000", "127.0.0.1:8080"])
+    func test_sslRedirect_defaultExcludedHost_passesThrough(authority: String) async throws {
+        let result = try await sslRedirect()(makeConnection(authority: authority))
+        #expect(result.isHalted == false)
+        #expect(result.response.headerFields[.location] == nil)
+    }
+
+    @Test func test_sslRedirect_excludedHost_getsNoHSTS() async throws {
+        let result = try await sslRedirect()(makeConnection(scheme: "https", authority: "localhost"))
+        #expect(result.response.headerFields[.strictTransportSecurity] == nil)
+    }
+
+    @Test func test_sslRedirect_customExcludedHosts_replaceTheDefault() async throws {
+        let plug = sslRedirect(excludeHosts: ["internal.example.com"])
+        #expect(try await plug(makeConnection(authority: "internal.example.com")).isHalted == false)
+        #expect(try await plug(makeConnection(authority: "localhost")).isHalted)
+    }
+
+    @Test func test_sslRedirect_excludedPath_passesThrough() async throws {
+        let plug = sslRedirect(excludePaths: ["/health"])
+        #expect(try await plug(makeConnection(path: "/health?probe=1")).isHalted == false)
+        #expect(try await plug(makeConnection(path: "/healthy")).isHalted)
+    }
+
+    @Test func test_sslRedirect_dropsThePort() async throws {
+        let result = try await sslRedirect()(makeConnection(authority: "example.com:8080", path: "/users"))
+        #expect(result.response.headerFields[.location] == "https://example.com/users")
     }
 }
