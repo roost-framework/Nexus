@@ -40,6 +40,8 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    # A hung test would otherwise hold the job until GitHub's 6 hour limit.
+    timeout-minutes: 20
     container:
       image: swift:6.1
     steps:
@@ -54,6 +56,8 @@ jobs:
   coverage-check:
     name: Coverage Check
     runs-on: macos-15
+    # A hung test would otherwise hold the job until GitHub's 6 hour limit.
+    timeout-minutes: 20
     needs: test
     steps:
       - uses: actions/checkout@v4

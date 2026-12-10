@@ -14,6 +14,8 @@ jobs:
   coverage:
     name: Code Coverage
     runs-on: macos-15
+    # A hung test would otherwise hold the job until GitHub's 6 hour limit.
+    timeout-minutes: 20
     # The PR comment step needs write access; the default token is read-only.
     permissions:
       contents: read
@@ -63,6 +65,8 @@ jobs:
   coverage-linux:
     name: Coverage (Linux)
     runs-on: ubuntu-latest
+    # A hung test would otherwise hold the job until GitHub's 6 hour limit.
+    timeout-minutes: 20
     container:
       image: swift:6.1
 
