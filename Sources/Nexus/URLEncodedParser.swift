@@ -14,24 +14,23 @@ func parseURLEncoded(
     _ string: some StringProtocol,
     decodePlus: Bool
 ) -> [String: String] {
-    var params: [String: String] = [:]
-    for pair in string.split(separator: "&") {
+    Dictionary(urlEncodedPairs(string, decodePlus: decodePlus), uniquingKeysWith: { _, last in last })
+}
+
+/// Splits a URL-encoded string into its decoded key–value pairs, in order and
+/// with duplicates, for the decoders that need more than a flat dictionary.
+func urlEncodedPairs(
+    _ string: some StringProtocol,
+    decodePlus: Bool
+) -> [(String, String)] {
+    string.split(separator: "&").map { pair in
         let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-        guard let key = parts.first else { continue }
-        var rawKey = String(key)
-        var rawValue: String
-        if parts.count > 1 {
-            rawValue = String(parts[1])
-        } else {
-            rawValue = ""
-        }
+        var rawKey = String(parts[0])
+        var rawValue = parts.count > 1 ? String(parts[1]) : ""
         if decodePlus {
             rawKey = rawKey.replacingOccurrences(of: "+", with: " ")
             rawValue = rawValue.replacingOccurrences(of: "+", with: " ")
         }
-        rawKey = rawKey.removingPercentEncoding ?? rawKey
-        rawValue = rawValue.removingPercentEncoding ?? rawValue
-        params[rawKey] = rawValue
+        return (rawKey.removingPercentEncoding ?? rawKey, rawValue.removingPercentEncoding ?? rawValue)
     }
-    return params
 }

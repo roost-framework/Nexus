@@ -72,6 +72,7 @@ let app = pipeline([
 
 - ``Cookie``
 - ``JSONValue``
+- ``Connection/nestedParams``
 
 ### Streaming
 

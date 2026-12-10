@@ -21,7 +21,7 @@ import Foundation
 // immutable/thread-safe. JSONSerialization guarantees this.
 public struct JSONValue: @unchecked Sendable {
 
-    private let raw: Any
+    let raw: Any
 
     init(_ raw: Any) {
         self.raw = raw
