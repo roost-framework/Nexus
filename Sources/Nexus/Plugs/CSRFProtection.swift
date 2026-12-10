@@ -16,20 +16,39 @@ public struct CSRFConfig: Sendable {
     /// Defaults to `"x-csrf-token"`.
     public var headerName: String
 
+    /// What the plug does with a request whose token is missing or wrong.
+    public enum InvalidTokenAction: Sendable {
+        /// Answer 403 and halt.
+        case forbid
+        /// Let the request through with an empty session: it runs as a
+        /// signed-out visitor, and nothing it does to the session is kept.
+        /// For applications where a session is one of several ways to
+        /// authenticate, such as an API that also accepts tokens.
+        case clearSession
+    }
+
+    /// What to do with an invalid request. Defaults to
+    /// ``InvalidTokenAction/forbid``.
+    public var onInvalidToken: InvalidTokenAction
+
     /// Creates a CSRF configuration.
     ///
     /// - Parameters:
     ///   - sessionKey: The session key for the token. Defaults to `"_csrf_token"`.
     ///   - formParam: The form parameter name. Defaults to `"_csrf_token"`.
     ///   - headerName: The header name. Defaults to `"x-csrf-token"`.
+    ///   - onInvalidToken: What to do with an invalid request. Defaults to
+    ///     answering 403.
     public init(
         sessionKey: String = "_csrf_token",
         formParam: String = "_csrf_token",
-        headerName: String = "x-csrf-token"
+        headerName: String = "x-csrf-token",
+        onInvalidToken: InvalidTokenAction = .forbid
     ) {
         self.sessionKey = sessionKey
         self.formParam = formParam
         self.headerName = headerName
+        self.onInvalidToken = onInvalidToken
     }
 }
 
@@ -72,7 +91,7 @@ public func csrfProtection(_ config: CSRFConfig = CSRFConfig()) -> Plug {
         let storedToken = conn.getSession(config.sessionKey)
 
         guard let storedToken, !storedToken.isEmpty else {
-            return forbidden(conn)
+            return refuse(conn, config)
         }
 
         // Check form parameter first, then header
@@ -86,7 +105,7 @@ public func csrfProtection(_ config: CSRFConfig = CSRFConfig()) -> Plug {
         }
 
         guard let submittedToken, tokenMatches(submittedToken, storedToken) else {
-            return forbidden(conn)
+            return refuse(conn, config)
         }
 
         return conn
@@ -152,12 +171,31 @@ private func tokenMatches(_ submitted: String, _ stored: String) -> Bool {
     return constantTimeEqual(Array(submitted.utf8), storedBytes)
 }
 
-private func forbidden(_ conn: Connection) -> Connection {
-    var copy = conn
-    copy.response.status = .forbidden
-    copy.responseBody = .string("Forbidden")
-    copy.isHalted = true
-    return copy
+private func refuse(_ conn: Connection, _ config: CSRFConfig) -> Connection {
+    switch config.onInvalidToken {
+    case .forbid:
+        var copy = conn
+        copy.response.status = .forbidden
+        copy.responseBody = .string("Forbidden")
+        copy.isHalted = true
+        return copy
+    case .clearSession:
+        return conn.assign(key: Connection.sessionKey, value: [String: String]()).configureSession(ignore: true)
+    }
+}
+
+extension Connection {
+    /// Forgets the CSRF token of this session, so the next call to
+    /// ``csrfToken(conn:config:)`` makes a new one.
+    ///
+    /// Call it when a user signs in. A token handed out before sign-in may
+    /// be known to someone else; a new one after sign-in cannot be.
+    ///
+    /// - Parameter config: The CSRF configuration. Defaults to `CSRFConfig()`.
+    /// - Returns: A connection whose session no longer holds a CSRF token.
+    public func deleteCSRFToken(_ config: CSRFConfig = CSRFConfig()) -> Connection {
+        deleteSession(config.sessionKey)
+    }
 }
 
 /// Constant-time comparison to prevent timing attacks.

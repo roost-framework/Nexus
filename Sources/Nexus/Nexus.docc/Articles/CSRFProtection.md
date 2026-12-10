@@ -95,9 +95,28 @@ let csrf = csrfProtection(CSRFConfig(
 ))
 ```
 
+### Invalid Requests
+
+By default a request whose token is missing or wrong is answered 403. With
+`onInvalidToken: .clearSession` it goes through with an empty session
+instead: it runs as a signed-out visitor, and nothing it does to the session
+is kept. Use it when the session is one of several ways to authenticate,
+such as an API that also accepts tokens.
+
+```swift
+let csrf = csrfProtection(CSRFConfig(onInvalidToken: .clearSession))
+```
+
+### Signing In
+
+Call ``Connection/deleteCSRFToken(_:)`` when a user signs in. A token handed
+out before sign-in may be known to someone else; the next call to
+``csrfToken(conn:config:)`` makes a new one.
+
 ## Topics
 
 ### API
 - ``CSRFConfig``
 - ``csrfProtection(_:)``
 - ``csrfToken(conn:config:)``
+- ``Connection/deleteCSRFToken(_:)``

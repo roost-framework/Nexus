@@ -232,4 +232,55 @@ struct CSRFProtectionTests {
         #expect(result.response.status == .forbidden)
         #expect(result.isHalted == true)
     }
+
+    // MARK: - Plug.CSRFProtection options
+
+    private func connWithSession(_ data: [String: String], method: HTTPRequest.Method) -> Connection {
+        let cookie = try! SessionPayload(data: data).token(secret: secret)
+        return buildConn(method: method, cookies: "_nexus_session=\(cookie)")
+    }
+
+    @Test func test_csrf_clearSession_invalidToken_emptiesTheSessionForThisRequest() async throws {
+        let conn = connWithSession(["_csrf_token": "stored", "user_id": "42"], method: .post)
+
+        let result = try await runPipeline(conn, csrfConfig: CSRFConfig(onInvalidToken: .clearSession))
+
+        #expect(result.isHalted == false)
+        #expect(result.response.status == .ok)
+        #expect(result.getSession("user_id") == nil)
+
+        // Nothing the request does to the session is kept.
+        let sent = result.putSession(key: "user_id", value: "attacker").runBeforeSend()
+        #expect(sent.response.headerFields[.setCookie] == nil)
+    }
+
+    @Test func test_csrf_clearSession_missingStoredToken_emptiesTheSession() async throws {
+        let conn = connWithSession(["user_id": "42"], method: .post)
+
+        let result = try await runPipeline(conn, csrfConfig: CSRFConfig(onInvalidToken: .clearSession))
+
+        #expect(result.isHalted == false)
+        #expect(result.getSession("user_id") == nil)
+    }
+
+    @Test func test_csrf_clearSession_validToken_keepsTheSession() async throws {
+        var conn = connWithSession(["_csrf_token": "stored", "user_id": "42"], method: .post)
+        conn.request.headerFields[HTTPField.Name("x-csrf-token")!] = "stored"
+
+        let result = try await runPipeline(conn, csrfConfig: CSRFConfig(onInvalidToken: .clearSession))
+
+        #expect(result.getSession("user_id") == "42")
+    }
+
+    @Test func test_deleteCSRFToken_forgetsTheTokenSoTheNextOneIsNew() async throws {
+        let conn = try await runPipeline(connWithSession(["_csrf_token": "stored", "user_id": "42"], method: .get))
+
+        let deleted = conn.deleteCSRFToken()
+        #expect(deleted.getSession("_csrf_token") == nil)
+        #expect(deleted.getSession("user_id") == "42")
+
+        let (_, renewed) = csrfToken(conn: deleted)
+        let fresh = try #require(renewed.getSession("_csrf_token"))
+        #expect(fresh != "stored")
+    }
 }
