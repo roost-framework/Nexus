@@ -61,4 +61,40 @@ struct BasicAuthTests {
         let header = result.response.headerFields[HTTPField.Name("WWW-Authenticate")!]
         #expect(header == "Basic realm=\"DonutShop\"")
     }
+
+    // MARK: - Helpers (Plug.BasicAuth parity)
+
+    @Test(arguments: [("admin", "secret"), ("admin", ""), ("", "secret"), ("admin", "a:b:c")])
+    func test_parseBasicAuth_roundTripsEncodeBasicAuth(username: String, password: String) {
+        let conn = makeConnection(authorization: encodeBasicAuth(username: username, password: password))
+        let credentials = conn.parseBasicAuth()
+        #expect(credentials?.username == username)
+        #expect(credentials?.password == password)
+    }
+
+    @Test(arguments: [nil, "Bearer abc", "Basic !!!", "Basic bm9jb2xvbg=="])
+    func test_parseBasicAuth_unusableHeader_returnsNil(header: String?) {
+        #expect(makeConnection(authorization: header).parseBasicAuth() == nil)
+    }
+
+    @Test func test_requestBasicAuth_sets401WithoutHalting() {
+        let result = makeConnection().requestBasicAuth(realm: "Admin")
+        #expect(result.response.status == .unauthorized)
+        #expect(result.response.headerFields[.wwwAuthenticate] == "Basic realm=\"Admin\"")
+        #expect(result.isHalted == false)
+    }
+
+    @Test func test_basicAuth_staticCredentials_acceptOnlyTheExactPair() async throws {
+        let auth = basicAuth(username: "admin", password: "secret")
+
+        let granted = try await auth(makeConnection(authorization: encode("admin", "secret")))
+        #expect(granted.isHalted == false)
+        #expect(granted.assigns["basic_auth_username"] as? String == "admin")
+
+        for (user, pass) in [("admin", "wrong"), ("root", "secret"), ("admin", "secret2"), ("", "")] {
+            let denied = try await auth(makeConnection(authorization: encode(user, pass)))
+            #expect(denied.response.status == .unauthorized)
+            #expect(denied.isHalted)
+        }
+    }
 }

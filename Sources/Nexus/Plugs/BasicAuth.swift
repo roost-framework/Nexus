@@ -10,7 +10,7 @@ import HTTPTypes
 ///
 /// ```swift
 /// let auth = basicAuth { username, password in
-///     username == "admin" && password == "secret"
+///     try await users.verify(username, password)
 /// }
 /// let app = pipeline([auth, router])
 /// ```
@@ -19,47 +19,89 @@ import HTTPTypes
 ///   - realm: The authentication realm for the `WWW-Authenticate` header.
 ///     Defaults to `"Nexus"`.
 ///   - validate: A closure that receives `(username, password)` and returns
-///     `true` if credentials are valid.
+///     `true` if credentials are valid. Either may be empty.
 /// - Returns: A plug that enforces Basic authentication.
 public func basicAuth(
     realm: String = "Nexus",
     validate: @escaping @Sendable (String, String) async throws -> Bool
 ) -> Plug {
     { conn in
-        guard let authHeader = conn.request.headerFields[.authorization] else {
-            return denyAccess(conn, realm: realm)
+        guard let (username, password) = conn.parseBasicAuth(),
+            try await validate(username, password)
+        else {
+            return conn.requestBasicAuth(realm: realm).halted()
         }
-
-        guard authHeader.hasPrefix("Basic "),
-              let encoded = authHeader.split(separator: " ", maxSplits: 1).last,
-              let data = Data(base64Encoded: String(encoded)),
-              let decoded = String(data: data, encoding: .utf8) else {
-            return denyAccess(conn, realm: realm)
-        }
-
-        let parts = decoded.split(separator: ":", maxSplits: 1)
-        guard parts.count == 2 else {
-            return denyAccess(conn, realm: realm)
-        }
-
-        let username = String(parts[0])
-        let password = String(parts[1])
-
-        guard try await validate(username, password) else {
-            return denyAccess(conn, realm: realm)
-        }
-
-        return conn
-            .assign(key: "basic_auth_username", value: username)
+        return conn.assign(key: "basic_auth_username", value: username)
     }
 }
 
-private func denyAccess(_ conn: Connection, realm: String) -> Connection {
-    var copy = conn
-    copy.response.status = .unauthorized
-    copy.response.headerFields[HTTPField.Name("WWW-Authenticate")!] =
-        "Basic realm=\"\(realm)\""
-    copy.responseBody = .string("Unauthorized")
-    copy.isHalted = true
-    return copy
+/// A plug that enforces HTTP Basic authentication against one fixed pair of
+/// credentials, compared in constant time.
+///
+/// ```swift
+/// let app = pipeline([basicAuth(username: "admin", password: adminPassword), router])
+/// ```
+///
+/// - Parameters:
+///   - username: The expected username.
+///   - password: The expected password.
+///   - realm: The authentication realm for the `WWW-Authenticate` header.
+///     Defaults to `"Nexus"`.
+/// - Returns: A plug that enforces Basic authentication.
+public func basicAuth(username: String, password: String, realm: String = "Nexus") -> Plug {
+    let expectedUsername = Array(username.utf8)
+    let expectedPassword = Array(password.utf8)
+    return basicAuth(realm: realm) { username, password in
+        // Both halves are always compared, so timing does not tell which one is wrong.
+        let usernameMatches = constantTimeEqual(Array(username.utf8), expectedUsername)
+        let passwordMatches = constantTimeEqual(Array(password.utf8), expectedPassword)
+        return usernameMatches && passwordMatches
+    }
+}
+
+/// Encodes a username and password as an `Authorization` header value for
+/// HTTP Basic authentication. Useful in tests and for outgoing requests.
+///
+/// - Parameters:
+///   - username: The username. It must not contain a colon.
+///   - password: The password.
+/// - Returns: `"Basic "` followed by the Base64 of `username:password`.
+public func encodeBasicAuth(username: String, password: String) -> String {
+    "Basic " + Data("\(username):\(password)".utf8).base64EncodedString()
+}
+
+extension Connection {
+
+    /// Reads the username and password from the request's
+    /// `Authorization: Basic` header.
+    ///
+    /// Compare the result with the expected values in constant time, as
+    /// ``basicAuth(username:password:realm:)`` does.
+    ///
+    /// - Returns: The credentials, either of which may be empty, or `nil`
+    ///   when the header is missing or is not valid Basic authentication.
+    public func parseBasicAuth() -> (username: String, password: String)? {
+        guard let header = request.headerFields[.authorization], header.hasPrefix("Basic "),
+            let data = Data(base64Encoded: String(header.dropFirst(6))),
+            let decoded = String(data: data, encoding: .utf8),
+            let colon = decoded.firstIndex(of: ":")
+        else { return nil }
+        return (String(decoded[..<colon]), String(decoded[decoded.index(after: colon)...]))
+    }
+
+    /// Asks the client for Basic authentication: status 401, a
+    /// `WWW-Authenticate` challenge and `"Unauthorized"` as the body.
+    ///
+    /// The connection is not halted, so the response can still be customized;
+    /// call ``halted()`` to stop the pipeline.
+    ///
+    /// - Parameter realm: The authentication realm. Defaults to `"Nexus"`.
+    /// - Returns: A connection carrying the challenge.
+    public func requestBasicAuth(realm: String = "Nexus") -> Connection {
+        var copy = self
+        copy.response.status = .unauthorized
+        copy.response.headerFields[.wwwAuthenticate] = "Basic realm=\"\(realm)\""
+        copy.responseBody = .string("Unauthorized")
+        return copy
+    }
 }

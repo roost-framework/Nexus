@@ -161,7 +161,7 @@ private func forbidden(_ conn: Connection) -> Connection {
 }
 
 /// Constant-time comparison to prevent timing attacks.
-private func constantTimeEqual(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+func constantTimeEqual(_ a: [UInt8], _ b: [UInt8]) -> Bool {
     guard a.count == b.count else { return false }
     var result: UInt8 = 0
     for (x, y) in zip(a, b) {
