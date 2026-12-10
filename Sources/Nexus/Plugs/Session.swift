@@ -37,6 +37,13 @@ public struct SessionConfig: Sendable {
     /// The `SameSite` attribute. Defaults to `.lax`.
     public var sameSite: Cookie.SameSite
 
+    /// Whether the cookie is encrypted as well as signed. Defaults to
+    /// `false`: the client cannot alter its session but can read it.
+    ///
+    /// Turn it on when the session holds something the user must not see.
+    /// Changing it invalidates the sessions already handed out.
+    public var encrypt: Bool
+
     /// Creates a session configuration.
     ///
     /// - Parameters:
@@ -49,6 +56,7 @@ public struct SessionConfig: Sendable {
     ///   - secure: Whether to require HTTPS. Defaults to `true`.
     ///   - httpOnly: Whether to hide from JavaScript. Defaults to `true`.
     ///   - sameSite: The SameSite attribute. Defaults to `.lax`.
+    ///   - encrypt: Whether to encrypt the cookie. Defaults to `false`.
     public init(
         secret: Data,
         cookieName: String = "_nexus_session",
@@ -57,7 +65,8 @@ public struct SessionConfig: Sendable {
         maxAge: Int? = 86_400,
         secure: Bool = true,
         httpOnly: Bool = true,
-        sameSite: Cookie.SameSite = .lax
+        sameSite: Cookie.SameSite = .lax,
+        encrypt: Bool = false
     ) {
         precondition(secret.count >= 32, "SessionConfig.secret must be at least 32 bytes")
         self.secret = secret
@@ -68,6 +77,7 @@ public struct SessionConfig: Sendable {
         self.secure = secure
         self.httpOnly = httpOnly
         self.sameSite = sameSite
+        self.encrypt = encrypt
     }
 }
 
@@ -126,7 +136,8 @@ public func sessionPlug(_ config: SessionConfig) -> Plug {
             }
 
             let sessionData = c.assigns[Connection.sessionKey] as? [String: String] ?? [:]
-            guard let token = try? SessionPayload(data: sessionData).token(secret: config.secret) else {
+            guard let token = try? SessionPayload(data: sessionData).token(secret: config.secret, encrypt: config.encrypt)
+            else {
                 return c
             }
 

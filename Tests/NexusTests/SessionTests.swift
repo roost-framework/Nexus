@@ -76,6 +76,49 @@ struct SessionTests {
         #expect(result.getSession("user_id") == "42")
     }
 
+    // MARK: - Encrypted Cookie
+
+    @Test("An encrypted session cookie hides its contents and is read back")
+    func test_sessionPlug_encrypt_hidesTheSessionAndRoundTrips() async throws {
+        let plug = sessionPlug(SessionConfig(secret: secret, encrypt: true))
+        let written = try await plug(buildConn()).putSession(key: "user_id", value: "hidden-42").runBeforeSend()
+        let setCookie = try #require(written.response.headerFields[.setCookie])
+        let pair = String(setCookie.prefix { $0 != ";" })
+        let token = String(pair.dropFirst("_nexus_session=".count))
+
+        let readable = token.split(separator: ".").contains { segment in
+            Base64URL.decode(String(segment)).map { String(decoding: $0, as: UTF8.self).contains("hidden-42") } ?? false
+        }
+        #expect(!readable)
+
+        let result = try await plug(buildConn(cookies: pair))
+        #expect(result.getSession("user_id") == "hidden-42")
+    }
+
+    @Test("A signed cookie is not read by an encrypting session, nor the reverse")
+    func test_sessionPlug_encrypt_rejectsTheOtherFormat() async throws {
+        let signing = sessionPlug(config())
+        let encrypting = sessionPlug(SessionConfig(secret: secret, encrypt: true))
+        let encrypted = try SessionPayload(data: ["user_id": "42"]).token(secret: secret, encrypt: true)
+
+        let fromSigned = try await encrypting(buildConn(cookies: "_nexus_session=\(signedSession(["user_id": "42"]))"))
+        let fromEncrypted = try await signing(buildConn(cookies: "_nexus_session=\(encrypted)"))
+
+        #expect(fromSigned.getSession("user_id") == nil)
+        #expect(fromEncrypted.getSession("user_id") == nil)
+    }
+
+    @Test("An encrypted cookie older than maxAge is ignored")
+    func test_sessionPlug_encrypt_enforcesMaxAge() async throws {
+        let plug = sessionPlug(SessionConfig(secret: secret, maxAge: 60, encrypt: true))
+        let old = try SessionPayload(data: ["user_id": "42"], issuedAt: Date(timeIntervalSinceNow: -120))
+            .token(secret: secret, encrypt: true)
+
+        let result = try await plug(buildConn(cookies: "_nexus_session=\(old)"))
+
+        #expect(result.getSession("user_id") == nil)
+    }
+
     // MARK: - Session Plug Read Phase
 
     @Test func test_sessionPlug_noExistingCookie_createsEmptySession() async throws {

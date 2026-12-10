@@ -101,8 +101,10 @@ POST("/logout") { conn in
 
 ### Security Considerations
 
-- Session data is **signed but not encrypted**. The payload is visible to anyone
-  who base64-decodes the cookie. Do not store secrets in the session.
+- Session data is **signed but not encrypted** by default. The payload is
+  visible to anyone who holds the cookie. Pass `encrypt: true` to
+  ``SessionConfig`` when the session holds something the user must not read;
+  changing the option invalidates the sessions already handed out.
 - Browser cookies are limited to ~4 KB. Keep session values small.
 - The secret key must remain stable across app restarts. Rotating the key
   invalidates all existing sessions.

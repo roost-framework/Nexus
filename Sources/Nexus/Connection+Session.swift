@@ -19,15 +19,21 @@ struct SessionPayload: Codable {
     }
 
     /// The signed cookie value for this payload.
-    func token(secret: Data) throws -> String {
-        MessageSigning.sign(payload: try JSONEncoder().encode(self), secret: secret)
+    func token(secret: Data, encrypt: Bool = false) throws -> String {
+        let payload = try JSONEncoder().encode(self)
+        return encrypt
+            ? try MessageEncryption.encrypt(payload: payload, secret: secret)
+            : MessageSigning.sign(payload: payload, secret: secret)
     }
 
     /// The session data of a cookie whose signature is valid and that was
     /// written at most `maxAge` seconds ago, or `nil`. A `nil` `maxAge`
     /// disables the age check.
-    static func read(token: String, secret: Data, maxAge: Int?) -> [String: String]? {
-        guard let payloadData = MessageSigning.verify(token: token, secret: secret),
+    static func read(token: String, secret: Data, maxAge: Int?, encrypt: Bool = false) -> [String: String]? {
+        let opened = encrypt
+            ? try? MessageEncryption.decrypt(token: token, secret: secret)
+            : MessageSigning.verify(token: token, secret: secret)
+        guard let payloadData = opened,
               let payload = try? JSONDecoder().decode(SessionPayload.self, from: payloadData)
         else { return nil }
         if let maxAge, Int(Date().timeIntervalSince1970) - payload.issuedAt > maxAge { return nil }
@@ -188,7 +194,7 @@ extension Connection {
     public func fetchSession(_ config: SessionConfig) -> Connection {
         guard !isSessionFetched else { return self }
         let session = reqCookies[config.cookieName].flatMap {
-            SessionPayload.read(token: $0, secret: config.secret, maxAge: config.maxAge)
+            SessionPayload.read(token: $0, secret: config.secret, maxAge: config.maxAge, encrypt: config.encrypt)
         }
         return assign(key: Connection.sessionKey, value: session ?? [:])
     }
