@@ -106,8 +106,9 @@ POST("/logout") { conn in
   ``SessionConfig`` when the session holds something the user must not read;
   changing the option invalidates the sessions already handed out.
 - Browser cookies are limited to ~4 KB. Keep session values small.
-- The secret key must remain stable across app restarts. Rotating the key
-  invalidates all existing sessions.
+- The secret key must remain stable across app restarts. A new key
+  invalidates all existing sessions, unless the old one is kept in
+  `previousSecrets` of ``SessionConfig`` until those sessions have expired.
 - Use at least 32 bytes of cryptographically random data for the secret.
 - `maxAge` is enforced by the server from a signed timestamp, so a copied cookie stops working
   once it is older than `maxAge`. The timestamp is refreshed whenever the session is written.

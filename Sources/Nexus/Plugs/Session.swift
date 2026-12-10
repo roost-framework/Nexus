@@ -37,6 +37,15 @@ public struct SessionConfig: Sendable {
     /// The `SameSite` attribute. Defaults to `.lax`.
     public var sameSite: Cookie.SameSite
 
+    /// Secrets that were ``secret`` before, still accepted when reading a
+    /// cookie. Defaults to none.
+    ///
+    /// To change the secret without signing everyone out, move the old one
+    /// here. Cookies are always written with ``secret``, so a session moves
+    /// to it the next time it changes; drop the old secret once ``maxAge``
+    /// has passed.
+    public var previousSecrets: [Data]
+
     /// Whether the cookie is encrypted as well as signed. Defaults to
     /// `false`: the client cannot alter its session but can read it.
     ///
@@ -57,6 +66,8 @@ public struct SessionConfig: Sendable {
     ///   - httpOnly: Whether to hide from JavaScript. Defaults to `true`.
     ///   - sameSite: The SameSite attribute. Defaults to `.lax`.
     ///   - encrypt: Whether to encrypt the cookie. Defaults to `false`.
+    ///   - previousSecrets: Former secrets still accepted when reading.
+    ///     Each must be at least 32 bytes. Defaults to none.
     public init(
         secret: Data,
         cookieName: String = "_nexus_session",
@@ -66,9 +77,14 @@ public struct SessionConfig: Sendable {
         secure: Bool = true,
         httpOnly: Bool = true,
         sameSite: Cookie.SameSite = .lax,
-        encrypt: Bool = false
+        encrypt: Bool = false,
+        previousSecrets: [Data] = []
     ) {
         precondition(secret.count >= 32, "SessionConfig.secret must be at least 32 bytes")
+        precondition(
+            previousSecrets.allSatisfy { $0.count >= 32 },
+            "SessionConfig.previousSecrets must each be at least 32 bytes"
+        )
         self.secret = secret
         self.cookieName = cookieName
         self.path = path
@@ -78,6 +94,7 @@ public struct SessionConfig: Sendable {
         self.httpOnly = httpOnly
         self.sameSite = sameSite
         self.encrypt = encrypt
+        self.previousSecrets = previousSecrets
     }
 }
 

@@ -119,6 +119,38 @@ struct SessionTests {
         #expect(result.getSession("user_id") == nil)
     }
 
+    // MARK: - Secret Rotation
+
+    private func cookiePair(_ conn: Connection) throws -> String {
+        let setCookie = try #require(conn.response.headerFields[.setCookie])
+        return String(setCookie.prefix { $0 != ";" })
+    }
+
+    @Test("A cookie made with a previous secret is read, and written back with the current one", arguments: [false, true])
+    func test_sessionPlug_previousSecret_isReadAndReplacedOnWrite(encrypt: Bool) async throws {
+        let old = Data("old-secret-key-at-least-32-bytes!".utf8)
+        let oldCookie = try SessionPayload(data: ["user_id": "42"]).token(secret: old, encrypt: encrypt)
+        let rotating = sessionPlug(SessionConfig(secret: secret, encrypt: encrypt, previousSecrets: [old]))
+        let currentOnly = sessionPlug(SessionConfig(secret: secret, encrypt: encrypt))
+
+        let read = try await rotating(buildConn(cookies: "_nexus_session=\(oldCookie)"))
+        #expect(read.getSession("user_id") == "42")
+        #expect(try await currentOnly(buildConn(cookies: "_nexus_session=\(oldCookie)")).getSession("user_id") == nil)
+
+        let rewritten = try cookiePair(read.putSession(key: "seen", value: "1").runBeforeSend())
+        #expect(try await currentOnly(buildConn(cookies: rewritten)).getSession("user_id") == "42")
+    }
+
+    @Test("A cookie made with a secret that is neither current nor previous is ignored")
+    func test_sessionPlug_unknownSecret_isIgnored() async throws {
+        let old = Data("old-secret-key-at-least-32-bytes!".utf8)
+        let stranger = Data("a-secret-nobody-here-ever-used!!!".utf8)
+        let cookie = try SessionPayload(data: ["user_id": "42"]).token(secret: stranger)
+        let plug = sessionPlug(SessionConfig(secret: secret, previousSecrets: [old]))
+
+        #expect(try await plug(buildConn(cookies: "_nexus_session=\(cookie)")).getSession("user_id") == nil)
+    }
+
     // MARK: - Session Plug Read Phase
 
     @Test func test_sessionPlug_noExistingCookie_createsEmptySession() async throws {

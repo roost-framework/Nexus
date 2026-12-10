@@ -193,8 +193,10 @@ extension Connection {
     /// - Returns: A new connection with session data stored in assigns.
     public func fetchSession(_ config: SessionConfig) -> Connection {
         guard !isSessionFetched else { return self }
-        let session = reqCookies[config.cookieName].flatMap {
-            SessionPayload.read(token: $0, secret: config.secret, maxAge: config.maxAge, encrypt: config.encrypt)
+        let session = reqCookies[config.cookieName].flatMap { token in
+            ([config.secret] + config.previousSecrets).lazy.compactMap { secret in
+                SessionPayload.read(token: token, secret: secret, maxAge: config.maxAge, encrypt: config.encrypt)
+            }.first
         }
         return assign(key: Connection.sessionKey, value: session ?? [:])
     }
