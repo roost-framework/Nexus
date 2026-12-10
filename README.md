@@ -744,6 +744,12 @@ Files open when body delivery starts. Each read follows the previous awaited wri
 on completion or failure. A file that disappears or becomes unreadable after response preparation causes
 a stream failure. `chunkSize` must be positive.
 
+`offset` and `length` send one part of the file, as `Plug.Conn.send_file/5` does:
+
+```swift
+try conn.sendFile(path: videoPath, offset: 1_000_000, length: 500_000)
+```
+
 > **Warning:** `sendFile` does not validate against directory traversal attacks. Always sanitize user-provided paths before passing them to this method. For serving an entire directory safely, use `staticFiles` instead.
 
 ### Static File Serving
@@ -772,9 +778,23 @@ let assets = staticFiles(StaticFilesConfig(
 ))
 ```
 
+Responses are cacheable and seekable, as with `Plug.Static`:
+
+- **Caching.** Each file carries an `ETag` (its size and modification date) and `Cache-Control: public`. A request
+  whose `If-None-Match` still matches gets 304 with no body. A URL whose query string starts with `vsn=` names one
+  version of a file: it gets `Cache-Control: public, max-age=31536000` and no `ETag`. Both values are configurable.
+- **Byte ranges.** A single `Range: bytes=` header gets 206 with `Content-Range`, so browsers can seek in media and
+  resume downloads. A range starting past the end gets 416. A range the plug cannot read is ignored.
+- **Precompressed files.** With `gzip: true` or `brotli: true`, `app.js.gz` or `app.js.br` is served in place of
+  `app.js` to a client that accepts the encoding. The plug does not compress: build the files with your assets.
+
+```swift
+let assets = staticFiles(StaticFilesConfig(at: "/assets", from: "./public", gzip: true, brotli: true))
+```
+
 ### Sessions
 
-Nexus provides signed, cookie-based sessions using HMAC-SHA256 via Apple's CryptoKit. Session data is stored in the cookie itself -- signed but not encrypted.
+Nexus provides signed, cookie-based sessions using HMAC-SHA256 via Apple's CryptoKit. Session data is stored in the cookie itself -- signed but not encrypted, unless you pass `encrypt: true`.
 
 #### Setup
 
@@ -788,6 +808,10 @@ let app = pipeline([
 ```
 
 `SessionConfig` supports all standard cookie attributes (`path`, `domain`, `maxAge`, `secure`, `httpOnly`, `sameSite`).
+
+A signed session cannot be altered by the client, but it can be read. `SessionConfig(secret: secret, encrypt: true)`
+encrypts the cookie as well (AES-256-GCM), the equivalent of `encryption_salt` in `Plug.Session.COOKIE`. Changing the
+option invalidates the sessions already handed out.
 
 #### Reading and Writing
 
@@ -860,6 +884,17 @@ let ws = WS("/ws", onUpgrade: { conn in
 
 `verify` throws `SignedToken.Failure.invalid` or `.expired`. A throwing `onUpgrade` refuses the upgrade. In an HTTP
 plug, turn the failure into a response yourself, for example `throw NexusHTTPError(.unauthorized)`.
+
+When the client must not read the value either, `SignedToken.encrypt` and `SignedToken.decrypt` take the same
+arguments and fail the same way. A cookie that only your server can read is one of these in a `Cookie`:
+
+```swift
+let value = try SignedToken.encrypt(cart, secret: secret, salt: "cart_cookie")
+conn = conn.putRespCookie(Cookie(name: "cart", value: value, maxAge: 86_400))
+
+// On a later request
+let cart = try? SignedToken.decrypt(conn.reqCookies["cart"] ?? "", as: Cart.self, secret: secret, salt: "cart_cookie")
+```
 
 ### CSRF Protection
 
@@ -1191,13 +1226,13 @@ The adapter:
 |------|-------------|-------|
 | `assign()` | Injects a `Sendable` value into assigns. Static and closure-based overloads. | `assign("db", value: repo)` or `assign("id") { UUID().uuidString }` |
 | `requestLogger()` | Logs `METHOD /path -> STATUS (Xms)` via a configurable logger closure. Uses `beforeSend` to capture the final status. | `requestLogger()` or `requestLogger { msg in myLogger.info(msg) }` |
-| `requestId()` | Generates a UUID, sets `X-Request-Id` response header, stores in `assigns["request_id"]` and `RequestIdKey`. | `requestId()` or `requestId(generator: { customId() })` |
+| `requestId()` | Keeps the request's `X-Request-Id` when it is 20 to 200 bytes long, otherwise generates a UUID. Sets the `X-Request-Id` response header, stores in `assigns["request_id"]` and `RequestIdKey`. | `requestId()` or `requestId(generator: { customId() })` |
 | `corsPlug()` | Adds `Access-Control-*` headers. Handles OPTIONS preflight with 204 No Content. | `corsPlug()` or `corsPlug(CORSConfig(allowedOrigin: "https://example.com"))` |
-| `basicAuth()` | Parses `Authorization: Basic` header. Validates with a closure. Returns 401 with `WWW-Authenticate` on failure. Stores username in `assigns["basic_auth_username"]`. | `basicAuth { user, pass in user == "admin" && pass == "secret" }` |
-| `sslRedirect()` | Redirects non-HTTPS requests with 301 Moved Permanently. | `sslRedirect()` or `sslRedirect(host: "example.com")` |
+| `basicAuth()` | Parses `Authorization: Basic` header. Validates with a closure, or against one fixed pair compared in constant time. Returns 401 with `WWW-Authenticate` on failure. Stores username in `assigns["basic_auth_username"]`. `conn.parseBasicAuth()`, `conn.requestBasicAuth()` and `encodeBasicAuth()` are the building blocks. | `basicAuth(username: "admin", password: secret)` or `basicAuth { user, pass in try await check(user, pass) }` |
+| `sslRedirect()` | Redirects non-HTTPS requests to HTTPS (301 for GET and HEAD, 307 otherwise) and sends `Strict-Transport-Security` on HTTPS responses. `localhost` and `127.0.0.1` are left alone by default. | `sslRedirect()` or `sslRedirect(expires: 300, excludePaths: ["/health"])` |
 | `sessionPlug()` | Signed cookie-based sessions with HMAC-SHA256 (CryptoKit). Reads/writes session data via `beforeSend`. | `sessionPlug(SessionConfig(secret: mySecret))` |
 | `csrfProtection()` | Token-based CSRF prevention. Validates on POST/PUT/PATCH/DELETE. Requires `sessionPlug`. | `csrfProtection()` or `csrfProtection(CSRFConfig(formParam: "authenticity_token"))` |
-| `staticFiles()` | Serves a directory of static files from a URL prefix. Path traversal protection, extension filtering. | `staticFiles(StaticFilesConfig(at: "/static", from: "./public"))` |
+| `staticFiles()` | Serves a directory of static files from a URL prefix. Path traversal protection, extension filtering, `ETag` revalidation, byte ranges, precompressed `.gz` and `.br` files. | `staticFiles(StaticFilesConfig(at: "/static", from: "./public"))` |
 | `rescueErrors()` | Catches `NexusHTTPError` and converts to halted responses. Non-Nexus errors propagate. | `rescueErrors(pipeline([...]))` |
 
 ## Testing

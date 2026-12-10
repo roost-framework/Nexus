@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `staticFiles` answers as `Plug.Static` does. Each file carries an `ETag` and `Cache-Control: public`, and a request
+  whose `If-None-Match` still matches gets 304. A URL whose query string starts with `vsn=` gets
+  `Cache-Control: public, max-age=31536000` and no `ETag`. A single `Range: bytes=` header gets 206 with
+  `Content-Range`, or 416 when it starts past the end of the file. With `gzip: true` or `brotli: true`, a `.gz` or
+  `.br` file next to the requested one is served to a client that accepts the encoding.
+- `sendFile` takes `offset` and `length` to send one part of a file.
+- `sslRedirect` sends `Strict-Transport-Security` on HTTPS responses, with `hsts`, `expires`, `subdomains` and
+  `preload` to control it, and takes `excludeHosts` and `excludePaths` for requests that must be left alone.
+- `basicAuth(username:password:realm:)` checks one fixed pair of credentials in constant time.
+  `Connection.parseBasicAuth()`, `Connection.requestBasicAuth(realm:)` and `encodeBasicAuth(username:password:)` are
+  the pieces it is built from.
+- `SignedToken.encrypt` and `SignedToken.decrypt`, for a token whose value the client must not read.
+- `SessionConfig.encrypt` encrypts the session cookie as well as signing it.
+
+### Changed
+
+- `sslRedirect` now behaves as `Plug.SSL` does. HTTPS responses carry `Strict-Transport-Security` for one year unless
+  you pass `hsts: false`; a browser that has seen the header refuses plain HTTP for that host until it expires.
+  Requests other than `GET` and `HEAD` are redirected with 307, not 301, so the client repeats them unchanged.
+  `localhost` and `127.0.0.1` are no longer redirected; pass `excludeHosts: []` to redirect them. The redirect no
+  longer repeats the request's port.
+- `requestId` keeps the ID a request arrives with, when its `X-Request-Id` header is 20 to 200 bytes long, and only
+  generates one otherwise.
+- `basicAuth` calls `validate` when the username or the password is empty; it used to answer 401 without calling it.
+  A `validate` closure must not accept an empty pair.
+- `bodyParser` also parses the body of `DELETE` requests.
+
 ## [3.1.0] - 2026-12-09
 
 ### Added
