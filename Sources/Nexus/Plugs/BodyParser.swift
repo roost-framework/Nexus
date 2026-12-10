@@ -68,7 +68,7 @@ public func bodyParser(_ config: BodyParserConfig = .init()) -> Plug {
     { conn in
         // Only parse methods that typically carry a body
         let method = conn.request.method
-        guard method == .post || method == .put || method == .patch else {
+        guard method == .post || method == .put || method == .patch || method == .delete else {
             return conn
         }
 

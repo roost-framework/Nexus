@@ -87,6 +87,16 @@ struct BodyParserTests {
         #expect(conn.bodyParams.isEmpty)
     }
 
+    @Test("DELETE requests are parsed, as in Plug.Parsers")
+    func test_bodyParser_deleteRequest_isParsed() async throws {
+        let conn = try await bodyParser()(makeConn(
+            method: .delete,
+            contentType: "application/json",
+            body: Data(#"{"key":"val"}"#.utf8)
+        ))
+        #expect(try conn.parsedJSON?.string("key") == "val")
+    }
+
     // MARK: - Unknown Content-Type
 
     @Test("Unknown content type passes through")
