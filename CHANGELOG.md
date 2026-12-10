@@ -29,6 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bodyParser` can be as strict as `Plug.Parsers`. `BodyParserConfig.pass` lists the content types that may go through
   unparsed, and any other that no parser handles is answered 415. `BodyParserConfig.rejectMalformed` answers 400 to a
   body its parser cannot read. `BodyParserConfig.strict()` turns both on with an 8 MB limit. The default stays lenient.
+- `host("api.") { ... }` limits a group of routes to one host, or to every host starting with a prefix that ends with
+  a dot, like the `:host` option of `Plug.Router`. `Route` has a `host` property.
+- `SessionConfig.previousSecrets` keeps reading cookies made with a former secret, so the secret can be changed
+  without signing everyone out.
+- `CSRFConfig.onInvalidToken` chooses what happens to a request with a missing or wrong token: 403, as before, or
+  `.clearSession`, which lets it through with an empty session. `Connection.deleteCSRFToken()` forgets the token, to
+  call when a user signs in.
+- `StaticFilesConfig.headers` adds response headers to every file served.
 
 ### Changed
 

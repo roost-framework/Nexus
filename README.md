@@ -529,6 +529,28 @@ let app = Router {
 // GET /api/users -> dispatches to apiRouter's GET /users
 ```
 
+#### Host Routes
+
+Limit a group of routes to one host, like the `:host` option of `Plug.Router`. The host is a full name, or a prefix
+ending with a dot that matches every host starting with it. Case and port are ignored.
+
+```swift
+let router = Router {
+    host("api.") {                       // api.example.com, api.staging.example.com
+        scope("/v1") {
+            GET("/users") { conn in try conn.json(value: ["users": []]) }
+        }
+    }
+    host("admin.example.com") {
+        GET("/") { conn in conn.respond(status: .ok, body: .string("admin")) }
+    }
+    GET("/") { conn in conn.respond(status: .ok, body: .string("site")) }   // every other host
+}
+```
+
+A request for another host does not see the group: it falls through to the routes that follow. Behind a proxy, run
+`rewriteOn` first so the host is the one the client asked for.
+
 ### JSON Handling
 
 #### Decoding Request Bodies
@@ -831,6 +853,9 @@ Responses are cacheable and seekable, as with `Plug.Static`:
 let assets = staticFiles(StaticFilesConfig(at: "/assets", from: "./public", gzip: true, brotli: true))
 ```
 
+`headers` adds response headers to every file served, for example `[.accessControlAllowOrigin: "*"]` for fonts
+loaded from another origin.
+
 ### Sessions
 
 Nexus provides signed, cookie-based sessions using HMAC-SHA256 via Apple's CryptoKit. Session data is stored in the cookie itself -- signed but not encrypted, unless you pass `encrypt: true`.
@@ -851,6 +876,14 @@ let app = pipeline([
 A signed session cannot be altered by the client, but it can be read. `SessionConfig(secret: secret, encrypt: true)`
 encrypts the cookie as well (AES-256-GCM), the equivalent of `encryption_salt` in `Plug.Session.COOKIE`. Changing the
 option invalidates the sessions already handed out.
+
+To change the secret without signing everyone out, keep the old one in `previousSecrets`, the equivalent of
+`rotating_options`. Cookies made with it are still read; cookies are always written with `secret`, so a session moves
+to the new secret the next time it changes. Remove the old secret once `maxAge` has passed.
+
+```swift
+sessionPlug(SessionConfig(secret: newSecret, previousSecrets: [oldSecret]))
+```
 
 #### Reading and Writing
 
@@ -964,6 +997,12 @@ GET("/form") { conn in
     return conn.respond(status: .ok, body: .string(html))
 }
 ```
+
+Call `conn.deleteCSRFToken()` when a user signs in, so a token handed out before sign-in stops working.
+
+`CSRFConfig(onInvalidToken: .clearSession)` lets an invalid request through with an empty session, in place of
+answering 403: the request runs as a signed-out visitor and nothing it does to the session is kept. This suits an API
+where the session is one of several ways to authenticate. It is the `with: :clear_session` of `Plug.CSRFProtection`.
 
 ### Error Rescue
 
