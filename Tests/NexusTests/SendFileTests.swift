@@ -140,4 +140,33 @@ struct SendFileTests {
         let conn = try makeConnection().sendFile(path: path)
         #expect(conn.response.headerFields[.contentType] == "application/octet-stream")
     }
+
+    private func sentBody(_ conn: Connection) async throws -> String {
+        guard case .producer(let produce) = conn.responseBody else { return "" }
+        return String(decoding: try await collectProducer(produce).reduce(Data(), +), as: UTF8.self)
+    }
+
+    @Test func test_sendFile_offsetAndLength_sendsTheSlice() async throws {
+        let path = try createTempFile(content: Data("hello world".utf8))
+        let conn = try makeConnection().sendFile(path: path, offset: 6, length: 3)
+        #expect(try await sentBody(conn) == "wor")
+    }
+
+    @Test func test_sendFile_offsetOnly_sendsTheRest() async throws {
+        let path = try createTempFile(content: Data("hello world".utf8))
+        let conn = try makeConnection().sendFile(path: path, offset: 6)
+        #expect(try await sentBody(conn) == "world")
+    }
+
+    @Test func test_sendFile_lengthAcrossChunks_stopsAtLength() async throws {
+        let path = try createTempFile(content: Data("0123456789".utf8))
+        let conn = try makeConnection().sendFile(path: path, offset: 2, length: 7, chunkSize: 3)
+        #expect(try await sentBody(conn) == "2345678")
+    }
+
+    @Test func test_sendFile_lengthPastTheEnd_sendsWhatExists() async throws {
+        let path = try createTempFile(content: Data("hello".utf8))
+        let conn = try makeConnection().sendFile(path: path, offset: 3, length: 100)
+        #expect(try await sentBody(conn) == "lo")
+    }
 }

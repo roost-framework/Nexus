@@ -22,8 +22,26 @@ public struct StaticFilesConfig: Sendable {
     public var except: Set<String>?
 
     /// The number of bytes per stream chunk, forwarded to
-    /// ``Connection/sendFile(path:contentType:chunkSize:)``.
+    /// ``Connection/sendFile(path:contentType:offset:length:chunkSize:)``.
     public var chunkSize: Int
+
+    /// Whether to serve `<file>.gz` in place of a file when it exists and
+    /// the client accepts `gzip`.
+    public var gzip: Bool
+
+    /// Whether to serve `<file>.br` in place of a file when it exists and
+    /// the client accepts `br`. Preferred over ``gzip`` when both apply.
+    public var brotli: Bool
+
+    /// The `Cache-Control` sent with a file that carries an `ETag`: the
+    /// client keeps the file and revalidates it, getting a 304 when it has
+    /// not changed.
+    public var cacheControlForETags: String
+
+    /// The `Cache-Control` sent when the query string starts with `vsn=`.
+    /// Such a URL names one version of a file, so it is sent without an
+    /// `ETag` and may be cached for good.
+    public var cacheControlForVsnRequests: String
 
     /// Creates a static files configuration.
     ///
@@ -34,12 +52,22 @@ public struct StaticFilesConfig: Sendable {
     ///   - only: An optional allowlist of file extensions. Defaults to `nil`.
     ///   - except: An optional denylist of file extensions. Defaults to `nil`.
     ///   - chunkSize: Bytes per stream chunk. Defaults to 65 536.
+    ///   - gzip: Serve precompressed `.gz` files. Defaults to `false`.
+    ///   - brotli: Serve precompressed `.br` files. Defaults to `false`.
+    ///   - cacheControlForETags: `Cache-Control` for files validated by
+    ///     `ETag`. Defaults to `"public"`.
+    ///   - cacheControlForVsnRequests: `Cache-Control` for `?vsn=` requests.
+    ///     Defaults to `"public, max-age=31536000"`.
     public init(
         at: String,
         from: String,
         only: Set<String>? = nil,
         except: Set<String>? = nil,
-        chunkSize: Int = 65_536
+        chunkSize: Int = 65_536,
+        gzip: Bool = false,
+        brotli: Bool = false,
+        cacheControlForETags: String = "public",
+        cacheControlForVsnRequests: String = "public, max-age=31536000"
     ) {
         // Normalize: strip trailing slash from prefix
         self.at = at.hasSuffix("/") ? String(at.dropLast()) : at
@@ -49,6 +77,10 @@ public struct StaticFilesConfig: Sendable {
         self.only = only
         self.except = except
         self.chunkSize = chunkSize
+        self.gzip = gzip
+        self.brotli = brotli
+        self.cacheControlForETags = cacheControlForETags
+        self.cacheControlForVsnRequests = cacheControlForVsnRequests
     }
 }
 
@@ -172,16 +204,126 @@ public func staticFiles(_ config: StaticFilesConfig) -> Plug {
             return copy
         }
 
-        // Serve the file
-        let result = try conn.sendFile(path: filePath, chunkSize: config.chunkSize)
+        var served = conn
+        let range = conn.request.headerFields[.range]
+
+        // A precompressed sibling replaces the file for a client that accepts
+        // its encoding. Byte ranges address the file itself, so they skip it.
+        let encodings = (config.brotli ? [("br", ".br")] : []) + (config.gzip ? [("gzip", ".gz")] : [])
+        var servedPath = filePath
+        if !encodings.isEmpty {
+            served.response.headerFields.append(HTTPField(name: .vary, value: "Accept-Encoding"))
+        }
+        if range == nil, let accepted = conn.request.headerFields[.acceptEncoding] {
+            for (encoding, suffix) in encodings where accepted.contains(encoding) || accepted.contains("*") {
+                var isCompressedDirectory: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: filePath + suffix, isDirectory: &isCompressedDirectory),
+                    !isCompressedDirectory.boolValue
+                else { continue }
+                servedPath = filePath + suffix
+                served.response.headerFields[.contentEncoding] = encoding
+                break
+            }
+        }
+
+        let attributes = try FileManager.default.attributesOfItem(atPath: servedPath)
+        let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+
+        // A `?vsn=` URL names one version of the file and is cached outright;
+        // anything else is revalidated against an ETag of its size and date.
+        if conn.queryString.hasPrefix("vsn=") {
+            served.response.headerFields[.cacheControl] = config.cacheControlForVsnRequests
+        } else {
+            let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            let etag = "\"\(String(size, radix: 16))-\(String(Int(modified * 1_000_000), radix: 16))\""
+            served.response.headerFields[.cacheControl] = config.cacheControlForETags
+            served.response.headerFields[.eTag] = etag
+            if conn.ifNoneMatch(matches: etag) {
+                served.response.status = .notModified
+                served.responseBody = .empty
+                served.isHalted = true
+                return served
+            }
+        }
+        served.response.headerFields[.acceptRanges] = "bytes"
+
+        var status = HTTPResponse.Status.ok
+        var offset = 0
+        var length: Int?
+        switch range.flatMap({ ByteRange($0, size: size) }) {
+        case .unsatisfiable:
+            served.response.status = .rangeNotSatisfiable
+            served.response.headerFields[.contentRange] = "bytes */\(size)"
+            served.responseBody = .empty
+            served.isHalted = true
+            return served
+        case .slice(let first, let last) where first > 0 || last < size - 1:
+            status = .partialContent
+            offset = first
+            length = last - first + 1
+            served.response.headerFields[.contentRange] = "bytes \(first)-\(last)/\(size)"
+        default:
+            break
+        }
+
+        var result = try served.sendFile(
+            path: servedPath,
+            contentType: mimeType(forExtension: (filePath as NSString).pathExtension),
+            offset: UInt64(offset),
+            length: length,
+            chunkSize: config.chunkSize
+        )
+        result.response.status = status
 
         // HEAD: keep headers but clear the body
         if conn.request.method == .head {
-            var headResult = result
-            headResult.responseBody = .empty
-            return headResult
+            result.responseBody = .empty
+        }
+        return result
+    }
+}
+
+extension Connection {
+    /// Whether the request's `If-None-Match` names `etag`, so the client's
+    /// copy is still good and a 304 can be sent.
+    func ifNoneMatch(matches etag: String) -> Bool {
+        (request.headerFields[.ifNoneMatch] ?? "").split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .contains { $0 == "*" || $0 == etag || $0 == "W/" + etag }
+    }
+}
+
+/// One `Range: bytes=` request against a file of a known size. Anything it
+/// cannot read (another unit, several ranges, a malformed or reversed range)
+/// is `nil`, and the whole file is served, as `Plug.Static` does.
+private enum ByteRange {
+    case slice(first: Int, last: Int)
+    case unsatisfiable
+
+    init?(_ header: String, size: Int) {
+        guard header.hasPrefix("bytes="), !header.contains(",") else { return nil }
+        let bounds = header.dropFirst(6).split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        guard bounds.count == 2 else { return nil }
+        func number(_ text: Substring) -> Int? {
+            text.utf8.allSatisfy { (48...57).contains($0) } ? Int(text) : nil
         }
 
-        return result
+        if bounds[0].isEmpty {
+            // `-N`: the last N bytes.
+            guard let count = number(bounds[1]), count > 0 else { return nil }
+            self = .slice(first: max(size - count, 0), last: size - 1)
+            return
+        }
+        guard let first = number(bounds[0]) else { return nil }
+        guard first < size else {
+            self = .unsatisfiable
+            return
+        }
+        if bounds[1].isEmpty {
+            self = .slice(first: first, last: size - 1)
+            return
+        }
+        guard let last = number(bounds[1]), last >= first else { return nil }
+        self = .slice(first: first, last: min(last, size - 1))
     }
 }

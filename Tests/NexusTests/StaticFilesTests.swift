@@ -248,4 +248,205 @@ struct StaticFilesTests {
         #expect(result.response.status == .notFound)
         #expect(result.isHalted == false)
     }
+
+    // MARK: - Caching, ranges and precompressed files (Plug.Static parity)
+
+    private func buildConn(path: String, headers: HTTPFields) -> Connection {
+        var conn = buildConn(path: path)
+        conn.request.headerFields = headers
+        return conn
+    }
+
+    private func sentBody(_ conn: Connection) async throws -> Data {
+        guard case .producer(let produce) = conn.responseBody else { return Data() }
+        return try await collectProducer(produce).reduce(Data(), +)
+    }
+
+    @Test func test_staticFiles_GET_setsETagAndCacheControl() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let result = try await plug(buildConn(path: "/static/style.css"))
+
+        let etag = try #require(result.response.headerFields[.eTag])
+        #expect(etag.hasPrefix("\"") && etag.hasSuffix("\"") && etag.count > 2)
+        #expect(result.response.headerFields[.cacheControl] == "public")
+        #expect(result.response.headerFields[.acceptRanges] == "bytes")
+    }
+
+    @Test func test_staticFiles_matchingIfNoneMatch_returns304() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let first = try await plug(buildConn(path: "/static/style.css"))
+        let etag = try #require(first.response.headerFields[.eTag])
+
+        let result = try await plug(buildConn(path: "/static/style.css", headers: [.ifNoneMatch: etag]))
+
+        #expect(result.response.status == .notModified)
+        #expect(result.isHalted)
+        #expect(result.response.headerFields[.eTag] == etag)
+        if case .empty = result.responseBody {} else { Issue.record("a 304 carries no body") }
+    }
+
+    @Test func test_staticFiles_staleIfNoneMatch_servesTheFile() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let result = try await plug(buildConn(path: "/static/style.css", headers: [.ifNoneMatch: "\"stale\""]))
+
+        #expect(result.response.status == .ok)
+        #expect(try await sentBody(result) == Data("body { color: red; }".utf8))
+    }
+
+    @Test func test_staticFiles_changedFile_changesTheETag() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let before = try await plug(buildConn(path: "/static/style.css")).response.headerFields[.eTag]
+        try Data("body { color: blue; margin: 0; }".utf8).write(to: URL(fileURLWithPath: dir + "/style.css"))
+        let after = try await plug(buildConn(path: "/static/style.css")).response.headerFields[.eTag]
+
+        #expect(before != after)
+    }
+
+    @Test func test_staticFiles_vsnQuery_setsLongCacheWithoutETag() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let result = try await plug(buildConn(path: "/static/app.js?vsn=d41d8"))
+
+        #expect(result.response.status == .ok)
+        #expect(result.response.headerFields[.cacheControl] == "public, max-age=31536000")
+        #expect(result.response.headerFields[.eTag] == nil)
+    }
+
+    @Test(arguments: [
+        ("bytes=5-8", "bytes 5-8/20", "{ co"),
+        ("bytes=14-", "bytes 14-19/20", "red; }"),
+        ("bytes=-4", "bytes 16-19/20", "d; }"),
+        ("bytes=18-400", "bytes 18-19/20", " }"),
+    ])
+    func test_staticFiles_range_returns206WithTheSlice(range: String, contentRange: String, body: String) async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let result = try await plug(buildConn(path: "/static/style.css", headers: [.range: range]))
+
+        #expect(result.response.status == .partialContent)
+        #expect(result.response.headerFields[.contentRange] == contentRange)
+        #expect(String(decoding: try await sentBody(result), as: UTF8.self) == body)
+    }
+
+    @Test func test_staticFiles_rangePastTheEnd_returns416() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let result = try await plug(buildConn(path: "/static/style.css", headers: [.range: "bytes=50-"]))
+
+        #expect(result.response.status == .rangeNotSatisfiable)
+        #expect(result.response.headerFields[.contentRange] == "bytes */20")
+        #expect(result.isHalted)
+    }
+
+    @Test(arguments: ["bytes=abc", "bytes=9-2", "items=0-4", "bytes=0-1,4-5", "bytes=0-19", "bytes=-0"])
+    func test_staticFiles_unusableRange_servesTheWholeFile(range: String) async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let result = try await plug(buildConn(path: "/static/style.css", headers: [.range: range]))
+
+        #expect(result.response.status == .ok)
+        #expect(result.response.headerFields[.contentRange] == nil)
+        #expect(try await sentBody(result) == Data("body { color: red; }".utf8))
+    }
+
+    @Test func test_staticFiles_gzip_servesThePrecompressedFile() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        try Data("GZ".utf8).write(to: URL(fileURLWithPath: dir + "/app.js.gz"))
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir, gzip: true))
+        let plain = try await plug(buildConn(path: "/static/app.js"))
+        let result = try await plug(buildConn(path: "/static/app.js", headers: [.acceptEncoding: "br, gzip"]))
+
+        #expect(result.response.headerFields[.contentEncoding] == "gzip")
+        #expect(result.response.headerFields[.vary] == "Accept-Encoding")
+        #expect(result.response.headerFields[.contentType] == plain.response.headerFields[.contentType])
+        #expect(try await sentBody(result) == Data("GZ".utf8))
+
+        #expect(plain.response.headerFields[.contentEncoding] == nil)
+        #expect(plain.response.headerFields[.vary] == "Accept-Encoding")
+        #expect(try await sentBody(plain) == Data("console.log('hi')".utf8))
+    }
+
+    @Test func test_staticFiles_brotli_isPreferredOverGzip() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        try Data("GZ".utf8).write(to: URL(fileURLWithPath: dir + "/app.js.gz"))
+        try Data("BR".utf8).write(to: URL(fileURLWithPath: dir + "/app.js.br"))
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir, gzip: true, brotli: true))
+        let result = try await plug(buildConn(path: "/static/app.js", headers: [.acceptEncoding: "gzip, br"]))
+
+        #expect(result.response.headerFields[.contentEncoding] == "br")
+        #expect(try await sentBody(result) == Data("BR".utf8))
+    }
+
+    @Test func test_staticFiles_gzipWithoutCompressedFile_servesThePlainFile() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir, gzip: true))
+        let result = try await plug(buildConn(path: "/static/app.js", headers: [.acceptEncoding: "gzip"]))
+
+        #expect(result.response.headerFields[.contentEncoding] == nil)
+        #expect(try await sentBody(result) == Data("console.log('hi')".utf8))
+    }
+
+    @Test func test_staticFiles_gzipNotConfigured_ignoresCompressedFiles() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        try Data("GZ".utf8).write(to: URL(fileURLWithPath: dir + "/app.js.gz"))
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let result = try await plug(buildConn(path: "/static/app.js", headers: [.acceptEncoding: "gzip"]))
+
+        #expect(result.response.headerFields[.contentEncoding] == nil)
+        #expect(result.response.headerFields[.vary] == nil)
+    }
+
+    @Test func test_staticFiles_rangeRequest_skipsPrecompressedFiles() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        try Data("GZ".utf8).write(to: URL(fileURLWithPath: dir + "/app.js.gz"))
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir, gzip: true))
+        let result = try await plug(
+            buildConn(path: "/static/app.js", headers: [.acceptEncoding: "gzip", .range: "bytes=0-6"])
+        )
+
+        #expect(result.response.status == .partialContent)
+        #expect(result.response.headerFields[.contentEncoding] == nil)
+        #expect(try await sentBody(result) == Data("console".utf8))
+    }
+
+    @Test func test_staticFiles_HEAD_keepsCachingHeadersWithoutBody() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let result = try await plug(buildConn(method: .head, path: "/static/style.css"))
+
+        #expect(result.response.headerFields[.eTag] != nil)
+        if case .empty = result.responseBody {} else { Issue.record("HEAD carries no body") }
+    }
 }

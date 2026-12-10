@@ -26,6 +26,10 @@ extension Connection {
     ///   - path: The absolute file system path to the file.
     ///   - contentType: The MIME type. When `nil`, inferred from the file
     ///     extension via a built-in mapping. Defaults to `nil`.
+    ///   - offset: The position in the file to start from, in bytes.
+    ///     Defaults to 0.
+    ///   - length: The most bytes to send. When `nil`, the file is sent to
+    ///     its end. Defaults to `nil`.
     ///   - chunkSize: The number of bytes per stream chunk. Defaults to
     ///     65 536 (64 KB). Must be positive.
     /// - Returns: A halted connection with a streaming response body and
@@ -37,6 +41,8 @@ extension Connection {
     public func sendFile(
         path: String,
         contentType: String? = nil,
+        offset: UInt64 = 0,
+        length: Int? = nil,
         chunkSize: Int = 65_536
     ) throws -> Connection {
         guard chunkSize > 0 else {
@@ -62,11 +68,14 @@ extension Connection {
             try Task.checkCancellation()
             let fileHandle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
             defer { try? fileHandle.close() }
-            while true {
+            if offset > 0 { try fileHandle.seek(toOffset: offset) }
+            var remaining = length ?? .max
+            while remaining > 0 {
                 try Task.checkCancellation()
-                guard let data = try fileHandle.read(upToCount: chunkSize),
+                guard let data = try fileHandle.read(upToCount: min(chunkSize, remaining)),
                     !data.isEmpty
                 else { return }
+                remaining -= data.count
                 try await writer.write(data)
             }
         }

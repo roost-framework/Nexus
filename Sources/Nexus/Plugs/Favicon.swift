@@ -66,9 +66,7 @@ extension Favicon: ModulePlug {
         conn.response.headerFields[.cacheControl] = cacheControl
         conn.response.headerFields[.eTag] = etag
         conn.response.headerFields[.contentLength] = String(iconData.count)
-        let validators = (conn.getReqHeader(.ifNoneMatch) ?? "").split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-        if validators.contains(where: { $0 == "*" || $0 == etag || $0 == "W/" + etag }) {
+        if conn.ifNoneMatch(matches: etag) {
             conn.response.status = .notModified
             conn.responseBody = .empty
             conn.response.headerFields[.contentLength] = nil

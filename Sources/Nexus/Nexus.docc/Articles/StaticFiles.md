@@ -7,7 +7,7 @@ Serve an entire directory of static assets from a URL prefix.
 The ``staticFiles(_:)`` plug maps a URL prefix to a filesystem directory and
 serves matching files. This is the Nexus equivalent of Elixir's `Plug.Static`.
 
-Unlike ``Connection/sendFile(path:contentType:chunkSize:)`` which serves
+Unlike ``Connection/sendFile(path:contentType:offset:length:chunkSize:)`` which serves
 individual files, `staticFiles` handles an entire directory tree with
 automatic MIME type detection, path traversal protection, and extension
 filtering.
@@ -72,6 +72,45 @@ DELETE, etc.) pass through to downstream plugs unchanged.
 
 HEAD requests return the same headers as GET but with an empty body.
 
+### Caching
+
+Every file is sent with an `ETag` made of its size and modification date, and
+`Cache-Control: public`. The browser keeps the file and asks again with
+`If-None-Match`; when the file has not changed the plug answers **304 Not
+Modified** with no body.
+
+A request whose query string starts with `vsn=` names one version of a file,
+as in `/static/app.js?vsn=3f2a`. It is sent without an `ETag` and with
+`Cache-Control: public, max-age=31536000`, so the browser does not ask again.
+Both headers are configurable through ``StaticFilesConfig``.
+
+### Byte Ranges
+
+Responses carry `Accept-Ranges: bytes`. A request with one `Range: bytes=`
+header gets **206 Partial Content** and a `Content-Range`, which is what lets a
+browser seek in audio and video or resume a download. A range that starts past
+the end of the file gets **416**. A range the plug cannot read (several
+ranges, another unit, a malformed one) is ignored and the whole file is sent.
+
+### Precompressed Files
+
+With `gzip: true` or `brotli: true`, the plug looks for `<file>.gz` or
+`<file>.br` next to the requested file and serves it, with the matching
+`Content-Encoding`, to a client whose `Accept-Encoding` allows it. Brotli is
+preferred when both exist. The plug never compresses anything itself: produce
+the compressed files when you build your assets.
+
+```swift
+let assets = staticFiles(StaticFilesConfig(
+    at: "/assets",
+    from: "./public",
+    gzip: true,
+    brotli: true
+))
+```
+
+Range requests always address the uncompressed file.
+
 ### File Not Found
 
 When a requested file does not exist, the plug sets the status to **404 but
@@ -99,7 +138,7 @@ The plug includes multiple layers of path traversal protection:
 
 Content types are inferred automatically from file extensions using the same
 internal MIME type table used by
-``Connection/sendFile(path:contentType:chunkSize:)``.
+``Connection/sendFile(path:contentType:offset:length:chunkSize:)``.
 
 ## Topics
 

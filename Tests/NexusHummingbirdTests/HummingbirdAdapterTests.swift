@@ -251,6 +251,31 @@ struct HummingbirdAdapterTests {
             #expect(response.body.readableBytes == 0)
         }
     }
+
+    @Test func test_adapter_staticFiles_rangeAndRevalidation_reachTheClient() async throws {
+        let dir = NSTemporaryDirectory() + "nexus-adapter-static-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data("0123456789".utf8).write(to: URL(fileURLWithPath: dir + "/digits.txt"))
+
+        try await withApp(plug: staticFiles(StaticFilesConfig(at: "/static", from: dir))) { client in
+            let whole = try await client.executeRequest(uri: "/static/digits.txt", method: .get, headers: [:], body: nil)
+            #expect(whole.status == .ok)
+            #expect(String(buffer: whole.body) == "0123456789")
+            let etag = try #require(whole.headers[.eTag])
+
+            let part = try await client.executeRequest(
+                uri: "/static/digits.txt", method: .get, headers: [.range: "bytes=2-5"], body: nil)
+            #expect(part.status == .partialContent)
+            #expect(part.headers[.contentRange] == "bytes 2-5/10")
+            #expect(String(buffer: part.body) == "2345")
+
+            let fresh = try await client.executeRequest(
+                uri: "/static/digits.txt", method: .get, headers: [.ifNoneMatch: etag], body: nil)
+            #expect(fresh.status == .notModified)
+            #expect(fresh.body.readableBytes == 0)
+        }
+    }
 }
 
 // MARK: - Log capture
