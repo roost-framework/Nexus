@@ -32,6 +32,7 @@ public func scope(
         Route(
             method: route.method,
             path: normalizedPrefix + route.path,
+            host: route.host,
             handler: route.handler
         )
     }
@@ -77,6 +78,7 @@ public func scope(
         return Route(
             method: route.method,
             path: normalizedPrefix + route.path,
+            host: route.host,
             handler: wrapped
         )
     }

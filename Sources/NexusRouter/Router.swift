@@ -77,9 +77,10 @@ public struct Router: Sendable, ModulePlug {
         let requestPath = connection.request.path ?? "/"
         let requestMethod = connection.request.method
 
+        let requestHost = connection.host?.lowercased()
         var allowed: [HTTPRequest.Method] = []
 
-        for route in routes {
+        for route in routes where route.matches(host: requestHost) {
             if let params = route.pattern.match(requestPath) {
                 if route.method == requestMethod {
                     let conn = params.isEmpty
@@ -95,7 +96,7 @@ public struct Router: Sendable, ModulePlug {
         // RFC 9110 §9.3.2: HEAD should mirror GET without a body.
         // Fall back to a matching GET route if no explicit HEAD route matched.
         if requestMethod == .head {
-            for route in routes where route.method == .get {
+            for route in routes where route.method == .get && route.matches(host: requestHost) {
                 if let params = route.pattern.match(requestPath) {
                     let conn = params.isEmpty
                         ? connection

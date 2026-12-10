@@ -97,6 +97,10 @@ public struct Route: Sendable {
     /// The raw path pattern string (e.g., `"/users/:id"`).
     public let path: String
 
+    /// The host this route is limited to, lowercased, or `nil` when it
+    /// matches every host. See ``host(_:_:)``.
+    public let host: String?
+
     /// The plug that handles requests matching this route.
     public let handler: Plug
 
@@ -108,11 +112,22 @@ public struct Route: Sendable {
     /// - Parameters:
     ///   - method: The HTTP method to match.
     ///   - path: The path pattern string (e.g., `"/users"`, `"/users/:id"`).
+    ///   - host: The host to match: a full host such as `"example.com"`, or
+    ///     a prefix ending with a dot such as `"api."`. Defaults to `nil`,
+    ///     which matches every host.
     ///   - handler: The plug to invoke when this route matches.
-    public init(method: HTTPRequest.Method, path: String, handler: @escaping Plug) {
+    public init(method: HTTPRequest.Method, path: String, host: String? = nil, handler: @escaping Plug) {
         self.method = method
         self.path = path
+        self.host = host?.lowercased()
         self.pattern = PathPattern(path)
         self.handler = handler
+    }
+
+    /// Whether this route accepts a request for `requestHost`, lowercased.
+    func matches(host requestHost: String?) -> Bool {
+        guard let host else { return true }
+        guard let requestHost else { return false }
+        return host.hasSuffix(".") ? requestHost.hasPrefix(host) : requestHost == host
     }
 }
