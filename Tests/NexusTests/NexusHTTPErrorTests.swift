@@ -111,4 +111,47 @@ struct RescueErrorsTests {
         #expect(result.response.status == .notFound)
         #expect(result.response.headerFields[.server] == "Nexus")
     }
+
+    // MARK: - Errors of your own (Plug.Exception)
+
+    private struct RecordNotFound: HTTPStatusError {
+        let table: String
+        var status: HTTPResponse.Status { .notFound }
+    }
+
+    private struct Throttled: HTTPStatusError {
+        var status: HTTPResponse.Status { .tooManyRequests }
+        var message: String { "Slow down" }
+    }
+
+    @Test("An error of your own answers with its status and, by default, an empty body")
+    func test_rescueErrors_httpStatusError_answersItsStatusWithoutItsDescription() async throws {
+        let app = rescueErrors({ _ in throw RecordNotFound(table: "users") })
+        let result = try await app(makeConnection())
+        #expect(result.isHalted)
+        #expect(result.response.status == .notFound)
+        guard case .empty = result.responseBody else {
+            Issue.record("The error's description must not reach the client")
+            return
+        }
+    }
+
+    @Test("An error of your own may give the body")
+    func test_rescueErrors_httpStatusError_messageIsTheBody() async throws {
+        let app = rescueErrors({ _ in throw Throttled() })
+        let result = try await app(makeConnection())
+        #expect(result.response.status == .tooManyRequests)
+        guard case .buffered(let data) = result.responseBody else {
+            Issue.record("Expected a buffered body")
+            return
+        }
+        #expect(String(decoding: data, as: UTF8.self) == "Slow down")
+    }
+
+    @Test("debugger shows an error of your own with its status")
+    func test_debugger_httpStatusError_usesItsStatus() async throws {
+        let app = debugger({ _ in throw RecordNotFound(table: "users") }, style: .plainText)
+        let result = try await app(makeConnection())
+        #expect(result.response.status == .notFound)
+    }
 }

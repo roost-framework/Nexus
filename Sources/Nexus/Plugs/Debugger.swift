@@ -37,8 +37,8 @@ public func debugger(
         } catch {
             let (conn, error) = PipelineError.unwrap(error, fallback: conn)
             let statusCode: HTTPResponse.Status
-            if let nexusError = error as? NexusHTTPError {
-                statusCode = nexusError.status
+            if let httpError = error as? any HTTPStatusError {
+                statusCode = httpError.status
             } else {
                 statusCode = .internalServerError
             }

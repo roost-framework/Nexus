@@ -45,7 +45,7 @@ public func telemetry(
             emitMetrics(
                 prefix: prefix,
                 method: method,
-                status: (cause as? NexusHTTPError)?.status.code ?? 500,
+                status: (cause as? any HTTPStatusError)?.status.code ?? 500,
                 start: start
             )
             throw error

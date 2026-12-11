@@ -33,10 +33,42 @@ public struct NexusHTTPError: Error, Sendable {
     }
 }
 
-/// Wraps a plug (or pipeline) so that any ``NexusHTTPError`` thrown inside
-/// is caught and converted to a halted response.
+extension NexusHTTPError: HTTPStatusError {}
+
+/// An error that names the HTTP status of its response, as an
+/// implementation of `Plug.Exception` does in Plug.
 ///
-/// Non-`NexusHTTPError` errors pass through to the server adapter's
+/// Conform the errors of your domain to it, and ``rescueErrors(_:)``, the
+/// server adapter, ``debugger(_:style:)`` and ``telemetry(_:prefix:)`` answer
+/// a request that fails with one with its status, in place of 500:
+///
+/// ```swift
+/// struct RecordNotFound: HTTPStatusError {
+///     let table: String
+///     var status: HTTPResponse.Status { .notFound }
+/// }
+/// ```
+///
+/// The response body is ``message``, empty unless you give one, so that
+/// nothing an error carries reaches the client by accident.
+public protocol HTTPStatusError: Error {
+    /// The status of the response.
+    var status: HTTPResponse.Status { get }
+
+    /// The response body. Defaults to empty.
+    var message: String { get }
+}
+
+extension HTTPStatusError {
+    /// An empty body.
+    public var message: String { "" }
+}
+
+/// Wraps a plug (or pipeline) so that any ``HTTPStatusError``, such as a
+/// ``NexusHTTPError``, thrown inside is caught and converted to a halted
+/// response with its status and message.
+///
+/// Other errors pass through to the server adapter's
 /// generic 500 handler, preserving the ADR-004 contract. The response is
 /// built from the connection the failing plug received (see
 /// ``PipelineError``), so headers and before-send hooks set by earlier plugs
@@ -49,14 +81,14 @@ public struct NexusHTTPError: Error, Sendable {
 /// ```
 ///
 /// - Parameter plug: The plug or pipeline to wrap.
-/// - Returns: A plug that catches `NexusHTTPError` and halts gracefully.
+/// - Returns: A plug that catches an `HTTPStatusError` and halts gracefully.
 public func rescueErrors(_ plug: @escaping Plug) -> Plug {
     { conn in
         do {
             return try await plug(conn)
         } catch {
             let (failed, cause) = PipelineError.unwrap(error, fallback: conn)
-            guard let httpError = cause as? NexusHTTPError else { throw error }
+            guard let httpError = cause as? any HTTPStatusError else { throw error }
             var copy = failed
             copy.response.status = httpError.status
             copy.responseBody = httpError.message.isEmpty

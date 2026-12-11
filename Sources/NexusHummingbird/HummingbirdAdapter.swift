@@ -33,8 +33,9 @@ import Nexus
 /// - **Halted connections** (HTTP-level rejections): The adapter reads
 ///   `connection.response` and `connection.responseBody` and returns them
 ///   as a Hummingbird `Response`.
-/// - **Thrown `NexusHTTPError`**: The adapter responds with the error's
-///   status and message, as ``Nexus/rescueErrors(_:)`` does. The response is
+/// - **Thrown `HTTPStatusError`**, such as a `NexusHTTPError`: The adapter
+///   responds with the error's status and message, as
+///   ``Nexus/rescueErrors(_:)`` does. The response is
 ///   built from the connection the failing plug received, so headers and
 ///   before-send hooks set by earlier plugs still apply.
 /// - **Any other thrown error** (infrastructure failure): The adapter logs it
@@ -59,7 +60,7 @@ public struct NexusHummingbirdAdapter: Sendable {
     ///     longer body is answered 413. Defaults to `nil`: buffered, within
     ///     `maxRequestBodySize`.
     public init(plug: @escaping Plug, maxRequestBodySize: Int = 4_194_304, streamMultipartUpTo: Int? = nil) {
-        // A thrown NexusHTTPError is an intentional HTTP response (ADR-004).
+        // A thrown HTTPStatusError is an intentional HTTP response (ADR-004).
         self.plug = rescueErrors(plug)
         self.maxRequestBodySize = maxRequestBodySize
         self.maxStreamedMultipartSize = streamMultipartUpTo

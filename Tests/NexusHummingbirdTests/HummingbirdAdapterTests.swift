@@ -159,6 +159,18 @@ struct HummingbirdAdapterTests {
         }
     }
 
+    @Test func test_adapter_thrownErrorWithAStatus_becomesThatStatus() async throws {
+        struct RecordNotFound: HTTPStatusError {
+            var status: HTTPResponse.Status { .notFound }
+        }
+
+        try await withApp(plug: { _ in throw RecordNotFound() }) { client in
+            let response = try await client.executeRequest(uri: "/", method: .get, headers: [:], body: nil)
+            #expect(response.status == .notFound)
+            #expect(response.body.readableBytes == 0)
+        }
+    }
+
     @Test func test_adapter_thrownHTTPError_keepsEarlierPlugState() async throws {
         let failing: Plug = { _ in throw NexusHTTPError(.notFound, message: "nope") }
         let plug = pipeline([requestId(generator: { "rid-1" }), failing])

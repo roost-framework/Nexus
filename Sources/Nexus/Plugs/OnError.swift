@@ -4,7 +4,7 @@
 /// connection state at the time of the error. The handler should return a
 /// halted connection with an appropriate error response.
 ///
-/// Unlike ``rescueErrors(_:)`` which only handles ``NexusHTTPError``,
+/// Unlike ``rescueErrors(_:)`` which only handles an ``HTTPStatusError``,
 /// `onError` catches **any** error thrown by the wrapped plug.
 ///
 /// ```swift
