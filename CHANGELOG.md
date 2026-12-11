@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `HTTPStatusError`, the equivalent of `Plug.Exception`: an error of your own that names the status of its response.
+  `rescueErrors`, the Hummingbird adapter, `debugger` and `telemetry` answer it with that status in place of 500. The
+  body is its `message`, empty unless you give one. `NexusHTTPError` conforms to it.
+- Signed and encrypted cookies, as `put_resp_cookie` makes them in Plug with `sign: true` or `encrypt: true`:
+  `putRespCookie(_:sign:)` and `putRespCookie(_:encrypt:)` set them, `signedReqCookie(_:secret:previousSecrets:)` and
+  `encryptedReqCookie(_:secret:previousSecrets:)` read them. The value is tied to the cookie's name, and with a
+  `maxAge` it is refused once the cookie should have expired.
+- `NexusTest` has the helpers of `Plug.Test`: `initTestSession(_:)`, `putReqCookie(_:_:)`, `deleteReqCookie(_:)`,
+  `putPeerData(_:)`, and `sentChunks()` and `sentBody()` to read a response body as an adapter does. A session plug
+  with a store keeps a session set by `initTestSession`, as the cookie session plug already did.
+
 ## [3.3.0] - 2026-12-11
 
 ### Added

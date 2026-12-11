@@ -69,11 +69,16 @@ let app = pipeline([
 - ``encodeBasicAuth(username:password:)``
 - ``sslRedirect(host:hsts:expires:subdomains:preload:excludeHosts:excludePaths:)``
 - ``rescueErrors(_:)``
+- ``HTTPStatusError``
 - ``PipelineError``
 
 ### Request Parsing
 
 - ``Cookie``
+- ``Connection/putRespCookie(_:sign:)``
+- ``Connection/putRespCookie(_:encrypt:)``
+- ``Connection/signedReqCookie(_:secret:previousSecrets:)``
+- ``Connection/encryptedReqCookie(_:secret:previousSecrets:)``
 - ``JSONValue``
 - ``Connection/nestedParams``
 - ``PeerData``

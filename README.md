@@ -401,7 +401,7 @@ This is a core design decision (see [ADR-004](Docs/ADR/ADR-004.md)):
 | Scenario | Mechanism | Example |
 |----------|-----------|---------|
 | HTTP rejection (4xx, intentional 5xx) | Set status + body, return `connection.halted()` | 401 Unauthorized, 404 Not Found |
-| HTTP rejection where halting is awkward | `throw NexusHTTPError` | Invalid JSON body in a handler |
+| HTTP rejection where halting is awkward | `throw NexusHTTPError`, or an error of yours that conforms to `HTTPStatusError` | Invalid JSON body in a handler, a record that does not exist |
 | Infrastructure failure | `throw` any other `Error` | Database unreachable, file I/O timeout |
 
 ```swift
@@ -420,7 +420,7 @@ let dbPlug: Plug = { conn in
 }
 ```
 
-Throwing `NexusHTTPError` is available where halting is awkward. The Hummingbird adapter answers it with the error's status and message; any other thrown error is logged on the request logger and answered with a bare 500. The response is built from the connection the failing plug received, so headers and before-send hooks set by earlier plugs (a session cookie, a request ID) are kept. If you catch errors around a pipeline yourself, they arrive wrapped in a `PipelineError`: call `PipelineError.unwrap(_:fallback:)` before matching on the error type.
+Throwing `NexusHTTPError`, or any `HTTPStatusError`, is available where halting is awkward. The Hummingbird adapter answers it with the error's status and message; any other thrown error is logged on the request logger and answered with a bare 500. The response is built from the connection the failing plug received, so headers and before-send hooks set by earlier plugs (a session cookie, a request ID) are kept. If you catch errors around a pipeline yourself, they arrive wrapped in a `PipelineError`: call `PipelineError.unwrap(_:fallback:)` before matching on the error type.
 
 ## Usage Guide
 
@@ -741,6 +741,23 @@ POST("/logout") { conn in
         .respond(status: .ok, body: .string("Logged out"))
 }
 ```
+
+#### Signed and Encrypted Cookies
+
+Pass a secret to sign a cookie's value, as `put_resp_cookie` does in Plug with `sign: true`, or to encrypt it, as with
+`encrypt: true`. The client can read a signed value but not change it; it can neither read nor change an encrypted
+one. The value is tied to the cookie's name, and with a `maxAge` it is refused once the cookie should have expired,
+even if the client kept it:
+
+```swift
+let remember = Cookie(name: "remember", value: user.id, maxAge: 2_592_000, secure: true, httpOnly: true)
+let conn = try conn.putRespCookie(remember, sign: secret)        // or encrypt: secret
+
+// On a later request: nil when missing, altered or expired
+let userID = conn.signedReqCookie("remember", secret: secret)    // or encryptedReqCookie
+```
+
+The secret must be at least 32 bytes. `previousSecrets:` accepts values made with a former secret while you rotate it.
 
 ### Response Headers
 
@@ -1115,6 +1132,20 @@ let app = rescueErrors(pipeline([logger, router.callAsFunction]))
 ```
 
 `rescueErrors` catches `NexusHTTPError` and converts it to a halted response. Other errors propagate to the server adapter, which logs them and responds with a generic 500.
+
+An error of your own can carry its status too, as an implementation of `Plug.Exception` does in Plug: conform it to `HTTPStatusError`, and `rescueErrors`, the adapter, `debugger` and `telemetry` answer with that status. The body is its `message`, empty unless you give one, so nothing the error carries reaches the client by accident:
+
+```swift
+struct RecordNotFound: HTTPStatusError {
+    let table: String
+    var status: HTTPResponse.Status { .notFound }
+}
+
+struct RateLimited: HTTPStatusError {
+    var status: HTTPResponse.Status { .tooManyRequests }
+    var message: String { "Slow down" }
+}
+```
 
 ### Lifecycle Hooks
 
@@ -1491,6 +1522,23 @@ struct MyMiddlewareTests {
     }
 }
 ```
+
+`NexusTest` also has the helpers of `Plug.Test`:
+
+```swift
+let conn = Connection.make(path: "/account")
+    .initTestSession(["user_id": "42"])       // init_test_session: no cookie round trip
+    .putReqCookie("theme", "dark")            // put_req_cookie; deleteReqCookie removes one
+    .putPeerData(PeerData(address: "203.0.113.9", port: 50_000))   // put_peer_data
+
+let result = try await app(conn).runAllBeforeSend()
+let chunks = try await result.sentChunks()    // sent_chunks: each chunk of a streamed body
+let body = try await result.sentBody()        // the chunks joined
+```
+
+A session plug keeps a session set by `initTestSession` in place of the one its cookie names. `sentChunks()` reads the
+body as an adapter does; call `runAllBeforeSend()` first, so before-send and before-chunk callbacks run as they would.
+Informational responses sent with `inform` are in `conn.informationalResponses`.
 
 ### Test Naming Convention
 
