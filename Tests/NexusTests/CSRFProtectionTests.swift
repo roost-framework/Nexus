@@ -308,6 +308,55 @@ struct CSRFProtectionTests {
         #expect(result.getSession("user_id") == "42")
     }
 
+    // MARK: - Tokens for another host (get_csrf_token_for, allow_hosts)
+
+    /// Hands out a token for `url`, then submits it in a POST to `host`.
+    private func submitToken(for url: String, to host: String, allowHosts: [String] = []) async throws -> Connection {
+        let session = try await sessionPlug(sessionConfig())(buildConn())
+        let (token, withToken) = csrfToken(for: url, conn: session)
+        let setCookie = try #require(withToken.runBeforeSend().response.headerFields[.setCookie])
+        var request = HTTPRequest(method: .post, scheme: "https", authority: host, path: "/")
+        request.headerFields[.cookie] = String(setCookie.prefix { $0 != ";" })
+        request.headerFields[HTTPField.Name("x-csrf-token")!] = token
+        return try await runPipeline(Connection(request: request), csrfConfig: CSRFConfig(allowHosts: allowHosts))
+    }
+
+    @Test(arguments: [
+        ("/path", "example.com"), ("/path", "elsewhere.example"),
+        ("https://example.com/form", "example.com"), ("//EXAMPLE.com:8443/form", "example.com"),
+    ])
+    func test_csrfTokenFor_isValidOnItsHost(url: String, host: String) async throws {
+        #expect(try await submitToken(for: url, to: host).isHalted == false)
+    }
+
+    @Test func test_csrfTokenFor_anotherHost_isRefused() async throws {
+        let result = try await submitToken(for: "https://other.example/form", to: "example.com")
+
+        #expect(result.response.status == .forbidden)
+    }
+
+    @Test(arguments: [
+        ("https://api.example.org/x", [".example.org"], true),
+        ("https://example.org/x", [".example.org"], false),
+        ("https://evilexample.org/x", [".example.org"], false),
+        ("https://partner.example/x", ["partner.example"], true),
+        ("https://partner.example/x", ["other.example"], false),
+    ])
+    func test_csrfTokenFor_allowHosts(url: String, allowHosts: [String], accepted: Bool) async throws {
+        let result = try await submitToken(for: url, to: "example.com", allowHosts: allowHosts)
+
+        #expect(result.isHalted == !accepted)
+    }
+
+    @Test func test_csrfTokenFor_fromAnotherSession_isRefused() async throws {
+        let other = try await sessionPlug(sessionConfig())(buildConn())
+        let (token, _) = csrfToken(for: "https://example.com/form", conn: other)
+        var conn = connWithCSRFToken("stored", method: .post)
+        conn.request.headerFields[HTTPField.Name("x-csrf-token")!] = token
+
+        #expect(try await runPipeline(conn).response.status == .forbidden)
+    }
+
     @Test func test_deleteCSRFToken_forgetsTheTokenSoTheNextOneIsNew() async throws {
         let conn = try await runPipeline(connWithSession(["_csrf_token": "stored", "user_id": "42"], method: .get))
 

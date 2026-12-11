@@ -16,6 +16,13 @@ public struct CSRFConfig: Sendable {
     /// Defaults to `"x-csrf-token"`.
     public var headerName: String
 
+    /// The hosts, besides the request's, whose tokens from
+    /// ``csrfToken(for:conn:config:)`` are accepted, as `allow_hosts` does
+    /// in Plug. An entry that starts with a dot allows every host ending
+    /// with it: `".example.com"` allows `api.example.com`, not `example.com`.
+    /// Defaults to none.
+    public var allowHosts: [String]
+
     /// What the plug does with a request whose token is missing or wrong.
     public enum InvalidTokenAction: Sendable {
         /// Answer 403 and halt.
@@ -38,17 +45,21 @@ public struct CSRFConfig: Sendable {
     ///   - sessionKey: The session key for the token. Defaults to `"_csrf_token"`.
     ///   - formParam: The form parameter name. Defaults to `"_csrf_token"`.
     ///   - headerName: The header name. Defaults to `"x-csrf-token"`.
+    ///   - allowHosts: Other hosts whose host-bound tokens are accepted.
+    ///     Defaults to none.
     ///   - onInvalidToken: What to do with an invalid request. Defaults to
     ///     answering 403.
     public init(
         sessionKey: String = "_csrf_token",
         formParam: String = "_csrf_token",
         headerName: String = "x-csrf-token",
+        allowHosts: [String] = [],
         onInvalidToken: InvalidTokenAction = .forbid
     ) {
         self.sessionKey = sessionKey
         self.formParam = formParam
         self.headerName = headerName
+        self.allowHosts = allowHosts
         self.onInvalidToken = onInvalidToken
     }
 }
@@ -105,7 +116,10 @@ public func csrfProtection(_ config: CSRFConfig = CSRFConfig()) -> Plug {
             submittedToken = nil
         }
 
-        guard let submittedToken, tokenMatches(submittedToken, storedToken) else {
+        guard let submittedToken,
+            tokenMatches(submittedToken, storedToken)
+                || hostTokenMatches(submittedToken, storedToken, host: conn.host, allowHosts: config.allowHosts)
+        else {
             return refuse(conn, config)
         }
 
@@ -147,7 +161,59 @@ public func csrfToken(
     return (mask(token), updated)
 }
 
+/// Returns a CSRF token for a form that posts to `url`, as
+/// `get_csrf_token_for` does in Plug.
+///
+/// When `url` names a host, such as `https://api.example.com/upload` or
+/// `//api.example.com/upload`, the token is tied to it: ``csrfProtection(_:)``
+/// accepts it only on that host or one of ``CSRFConfig/allowHosts``. A
+/// token that leaks to another application, through a form that posts there,
+/// is then useless against this one. For a path, it is the token of
+/// ``csrfToken(conn:config:)``.
+///
+/// ```swift
+/// let (token, conn) = csrfToken(for: "https://uploads.example.com/new", conn: conn)
+/// ```
+///
+/// - Parameters:
+///   - url: Where the form posts.
+///   - conn: The current connection (must have passed through
+///     ``sessionPlug(_:)``).
+///   - config: The CSRF configuration. Defaults to `CSRFConfig()`.
+/// - Returns: A tuple of `(token, connection)`. The connection may have
+///   a newly generated token stored in its session.
+public func csrfToken(
+    for url: String,
+    conn: Connection,
+    config: CSRFConfig = CSRFConfig()
+) -> (String, Connection) {
+    let (token, updated) = csrfToken(conn: conn, config: config)
+    guard let host = URLComponents(string: url)?.host?.lowercased(), !host.isEmpty,
+        let stored = updated.getSession(config.sessionKey)
+    else { return (token, updated) }
+    return (MessageSigning.sign(payload: Data(host.utf8), secret: hostTokenKey(stored)), updated)
+}
+
 // MARK: - Private Helpers
+
+/// The key that signs host-bound tokens: one per session token, so a token
+/// from another session never verifies.
+private func hostTokenKey(_ stored: String) -> Data {
+    Data("nexus.csrf.host:\(stored)".utf8)
+}
+
+/// Whether `submitted` is a host-bound token of this session for the
+/// request's host or an allowed one.
+private func hostTokenMatches(_ submitted: String, _ stored: String, host: String?, allowHosts: [String]) -> Bool {
+    guard let payload = MessageSigning.verify(token: submitted, secret: hostTokenKey(stored)),
+        let tokenHost = String(data: payload, encoding: .utf8)
+    else { return false }
+    if let host, tokenHost == host.lowercased() { return true }
+    return allowHosts.contains { entry in
+        let entry = entry.lowercased()
+        return entry.hasPrefix(".") ? tokenHost.hasSuffix(entry) : tokenHost == entry
+    }
+}
 
 /// Random bytes from the system generator, which is cryptographically secure
 /// on every supported platform.
