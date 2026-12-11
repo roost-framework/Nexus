@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-11
+
 ### Added
 
 - `host` limits WebSocket routes to one host, as it does for HTTP routes: `host("api.") { [WS(...)] }`. `WSRoute` has
@@ -350,7 +352,8 @@ Initial stable release with 22+ built-in plugs, immutable `Connection` value typ
 pipeline composition (`pipe`, `pipeline`), `ConfigurablePlug` protocol, full session/cookie
 support, CSRF protection, CORS, BasicAuth, StaticFiles, BodyParser, and more.
 
-[Unreleased]: https://github.com/roost-framework/Nexus/compare/3.2.0...HEAD
+[Unreleased]: https://github.com/roost-framework/Nexus/compare/3.3.0...HEAD
+[3.3.0]: https://github.com/roost-framework/Nexus/compare/3.2.0...3.3.0
 [3.2.0]: https://github.com/roost-framework/Nexus/compare/3.1.0...3.2.0
 [3.1.0]: https://github.com/roost-framework/Nexus/compare/3.0.0...3.1.0
 [3.0.0]: https://github.com/roost-framework/Nexus/compare/2.1.0...3.0.0

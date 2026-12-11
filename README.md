@@ -104,7 +104,7 @@ Add Nexus to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/roost-framework/Nexus.git", from: "3.2.0"),
+    .package(url: "https://github.com/roost-framework/Nexus.git", from: "3.3.0"),
 ]
 ```
 
@@ -112,7 +112,7 @@ dependencies: [
 use the core, the router or the test helpers, disable default traits so SwiftPM never fetches Hummingbird or SwiftNIO:
 
 ```swift
-.package(url: "https://github.com/roost-framework/Nexus.git", from: "3.2.0", traits: []),
+.package(url: "https://github.com/roost-framework/Nexus.git", from: "3.3.0", traits: []),
 ```
 
 Then add the targets you need:
