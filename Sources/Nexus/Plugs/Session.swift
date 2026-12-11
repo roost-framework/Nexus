@@ -197,7 +197,9 @@ private func storedSession(_ conn: Connection, _ config: SessionConfig, _ store:
 {
     let idKey = "nexus.session.\(config.cookieName).id"
     var id: String?
-    if let token = conn.reqCookies[config.cookieName] {
+    // A session set already, by initTestSession say, is kept in place of the
+    // cookie's, as fetchSession keeps it.
+    if !conn.isSessionFetched, let token = conn.reqCookies[config.cookieName] {
         id = ([config.secret] + config.previousSecrets).lazy
             .compactMap { MessageSigning.verify(token: token, secret: $0) }
             .first.map { String(decoding: $0, as: UTF8.self) }
@@ -209,7 +211,7 @@ private func storedSession(_ conn: Connection, _ config: SessionConfig, _ store:
     if let id { data = try await store.load(id: id) }
     if data == nil { id = nil }
 
-    var loaded = conn.assign(key: Connection.sessionKey, value: data ?? [:])
+    var loaded = conn.isSessionFetched ? conn : conn.assign(key: Connection.sessionKey, value: data ?? [:])
     if let id { loaded = loaded.putPrivate(idKey, value: id) }
     return loaded
         .registerBeforeSend { (c: Connection) async throws -> Connection in
