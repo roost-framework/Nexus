@@ -183,9 +183,20 @@ enum MultipartParser {
     /// Extracts a named parameter from a header value.
     ///
     /// Handles both quoted (`name="value"`) and unquoted (`name=value`) forms.
+    /// `name` is not found inside `filename`: a parameter starts the value or
+    /// follows a `;` or a space.
     static func extractParam(from header: String, param: String) -> String? {
         let search = "\(param)="
-        guard let range = header.range(of: search, options: .caseInsensitive) else {
+        var searchStart = header.startIndex
+        var found: Range<String.Index>?
+        while let range = header.range(of: search, options: .caseInsensitive, range: searchStart..<header.endIndex) {
+            if range.lowerBound == header.startIndex || [";", " ", "\t"].contains(header[header.index(before: range.lowerBound)]) {
+                found = range
+                break
+            }
+            searchStart = range.upperBound
+        }
+        guard let range = found else {
             return nil
         }
         var rest = String(header[range.upperBound...])

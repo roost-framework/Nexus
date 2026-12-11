@@ -173,6 +173,18 @@ struct MultipartTests {
         let params = try conn.multipartParams()
         #expect(params.field("key") == "value")
     }
+
+    @Test("Reads the name even when filename comes first")
+    func test_multipart_filenameBeforeName() throws {
+        let conn = buildMultipart(boundary: "b", parts: [
+            MultipartPart(headers: "Content-Disposition: form-data; filename=\"cv.pdf\"; name=\"resume\"", body: Data("PDF".utf8)),
+        ])
+
+        let params = try conn.multipartParams()
+
+        #expect(params.file("resume")?.filename == "cv.pdf")
+        #expect(params.file("cv.pdf") == nil)
+    }
 }
 
 // MARK: - Test Helpers
