@@ -32,6 +32,10 @@ public struct WSRoute: Sendable {
     /// ask for.
     public let pushHandler: WSPushHandler?
 
+    /// The host this route is limited to, lowercased, or `nil` when it
+    /// matches every host. See ``host(_:_:)->[WSRoute]``.
+    public internal(set) var host: String?
+
     /// Creates a WebSocket route.
     ///
     /// - Parameters:
@@ -68,6 +72,17 @@ public struct WSRoute: Sendable {
     ///   or `nil` if it does not.
     public func match(_ requestPath: String) -> [String: String]? {
         pattern.match(requestPath)
+    }
+
+    /// Whether this route accepts a request for `requestHost`: always when
+    /// the route has no ``host``, otherwise when the host is the same or,
+    /// for a host ending with a dot, starts with it.
+    ///
+    /// - Parameter requestHost: The request's host, without the port, as
+    ///   ``Nexus/Connection/host`` gives it. Case is ignored.
+    /// - Returns: `true` when the route applies to that host.
+    public func matches(host requestHost: String?) -> Bool {
+        hostAccepts(host, requestHost?.lowercased())
     }
 }
 

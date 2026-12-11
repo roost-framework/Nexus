@@ -34,3 +34,28 @@ public func host(
         Route(method: route.method, path: route.path, host: route.host ?? host, handler: route.handler)
     }
 }
+
+/// Limits WebSocket routes to one host, as ``host(_:_:)->[Route]``
+/// does for HTTP routes.
+///
+/// ```swift
+/// let sockets = host("api.") {
+///     [WS("/socket", onUpgrade: authorize, onMessage: handle)]
+/// }
+/// let app = Application(responder: adapter, server: .nexusWebSocket(routes: sockets))
+/// ```
+///
+/// A request for another host is not upgraded by these routes: it tries the
+/// routes that follow.
+///
+/// - Parameters:
+///   - host: The host, or a host prefix ending with a dot.
+///   - routes: The WebSocket routes to limit.
+/// - Returns: The routes, limited to `host`.
+public func host(_ host: String, _ routes: () -> [WSRoute]) -> [WSRoute] {
+    routes().map { route in
+        var limited = route
+        limited.host = route.host ?? host.lowercased()
+        return limited
+    }
+}

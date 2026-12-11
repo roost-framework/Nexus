@@ -108,4 +108,37 @@ struct HostTests {
         #expect(body(try await router.handle(request("api.example.com", path: "/v1/ping"))) == "pong")
         #expect(try await router.handle(request("www.example.com", path: "/v1/ping")).response.status == .notFound)
     }
+
+    // MARK: - WebSocket routes
+
+    private func socket(_ path: String) -> WSRoute {
+        WS(path, onUpgrade: { _ in WSConnection(send: { _ in }) }, onMessage: { _, _ in })
+    }
+
+    @Test func test_host_limitsWebSocketRoutes() {
+        let routes = host("API.") { [socket("/ws/a"), socket("/ws/b")] }
+
+        #expect(routes.map(\.host) == ["api.", "api."])
+        #expect(socket("/ws").host == nil)
+    }
+
+    @Test(arguments: [
+        ("api.", "api.example.com", true),
+        ("api.", "example.com", false),
+        ("api.", nil, false),
+        ("example.com", "example.com", true),
+        ("example.com", "www.example.com", false),
+    ] as [(String, String?, Bool)])
+    func test_host_webSocketRouteMatchesItsHostOnly(constraint: String, requestHost: String?, expected: Bool) {
+        let route = host(constraint) { [socket("/ws")] }[0]
+
+        #expect(route.matches(host: requestHost) == expected)
+        #expect(socket("/ws").matches(host: requestHost))
+    }
+
+    @Test func test_host_nestedWebSocketGroups_theInnermostWins() {
+        let routes = host("api.") { host("admin.") { [socket("/ws")] } + [socket("/ws")] }
+
+        #expect(routes.map(\.host) == ["admin.", "api."])
+    }
 }

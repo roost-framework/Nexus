@@ -53,9 +53,10 @@ extension HTTPServerBuilder {
             -> ShouldUpgradeResult<WebSocketDataHandler<HTTP1WebSocketUpgradeChannel.Context>> in
 
             let path = request.path ?? "/"
+            let requestHost = Connection(request: request).host
 
             for route in routes {
-                guard let params = route.match(path) else { continue }
+                guard route.matches(host: requestHost), let params = route.match(path) else { continue }
 
                 // Build a Nexus Connection from the upgrade request
                 var conn = Connection(request: request)

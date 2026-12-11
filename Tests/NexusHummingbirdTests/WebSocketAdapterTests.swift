@@ -69,6 +69,37 @@ struct WebSocketAdapterTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func test_webSocket_hostRoutes_upgradeOnlyForTheirHost() async throws {
+        func replying(_ text: String) -> WSRoute {
+            WS("/ws/who", onUpgrade: upgrade, onMessage: { ws, _ in try await ws.send(.text(text)) })
+        }
+        // The test client connects to localhost.
+        let routes = host("api.") { [replying("api")] } + host("localhost") { [replying("local")] }
+        let app = Application(
+            responder: NexusHummingbirdAdapter(plug: { $0 }),
+            server: .nexusWebSocket(routes: routes)
+        )
+
+        try await app.test(.live) { client in
+            try await client.ws("/ws/who") { inbound, outbound, _ in
+                try await outbound.write(.text("?"))
+                var messages = inbound.messages(maxSize: .max).makeAsyncIterator()
+                #expect(try await messages.next() == .text("local"))
+            }
+        }
+
+        let elsewhere = Application(
+            responder: NexusHummingbirdAdapter(plug: { $0 }),
+            server: .nexusWebSocket(routes: host("api.") { [replying("api")] })
+        )
+        try await elsewhere.test(.live) { client in
+            await #expect(throws: (any Error).self) {
+                try await client.ws("/ws/who") { _, _, _ in }
+            }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func test_webSocket_lifecycle_opensPushesAndCloses() async throws {
         let hub = Hub()
         let listening = ClientListening()

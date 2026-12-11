@@ -98,7 +98,7 @@ public struct Route: Sendable {
     public let path: String
 
     /// The host this route is limited to, lowercased, or `nil` when it
-    /// matches every host. See ``host(_:_:)``.
+    /// matches every host. See ``host(_:_:)->[Route]``.
     public let host: String?
 
     /// The plug that handles requests matching this route.
@@ -126,8 +126,14 @@ public struct Route: Sendable {
 
     /// Whether this route accepts a request for `requestHost`, lowercased.
     func matches(host requestHost: String?) -> Bool {
-        guard let host else { return true }
-        guard let requestHost else { return false }
-        return host.hasSuffix(".") ? requestHost.hasPrefix(host) : requestHost == host
+        hostAccepts(host, requestHost)
     }
+}
+
+/// Whether a route limited to `host` (nil: every host) accepts a request for
+/// `requestHost`, lowercased. A host ending with a dot is a prefix.
+func hostAccepts(_ host: String?, _ requestHost: String?) -> Bool {
+    guard let host else { return true }
+    guard let requestHost else { return false }
+    return host.hasSuffix(".") ? requestHost.hasPrefix(host) : requestHost == host
 }
