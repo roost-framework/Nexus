@@ -140,6 +140,9 @@ extension NexusHummingbirdAdapter: HTTPResponder {
         }
 
         // 1b. Populate remote IP from the NIO channel
+        if let ip = context.remoteAddress?.ipAddress, let port = context.remoteAddress?.port {
+            connection = connection.putPrivate(Connection.peerDataKey, value: PeerData(address: ip, port: port))
+        }
         if let ip = context.remoteAddress?.ipAddress {
             connection = connection.assign(key: Connection.remoteIPKey, value: ip)
         }

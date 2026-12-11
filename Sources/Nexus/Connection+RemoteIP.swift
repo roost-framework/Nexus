@@ -21,3 +21,37 @@ extension Connection {
         self[RemoteIPKey.self] ?? assigns[Self.remoteIPKey] as? String
     }
 }
+
+// MARK: - Peer
+
+/// The other end of the client's socket, as the adapter saw it.
+public struct PeerData: Sendable, Equatable {
+    /// The peer's IP address.
+    public var address: String
+    /// The peer's port.
+    public var port: Int
+
+    /// Creates peer data.
+    ///
+    /// - Parameters:
+    ///   - address: The peer's IP address.
+    ///   - port: The peer's port.
+    public init(address: String, port: Int) {
+        self.address = address
+        self.port = port
+    }
+}
+
+extension Connection {
+
+    /// The private data key where a server adapter stores ``peerData``.
+    public static let peerDataKey = "nexus.peer"
+
+    /// The other end of the socket, as `get_peer_data` gives it in Plug, or
+    /// `nil` when the adapter does not know it.
+    ///
+    /// Unlike ``remoteIP``, which ``rewriteOn(_:)`` replaces with the address
+    /// a proxy reports, this is always the socket's peer: behind a proxy,
+    /// the proxy itself.
+    public var peerData: PeerData? { privateData[Self.peerDataKey] as? PeerData }
+}

@@ -340,6 +340,20 @@ struct HummingbirdAdapterTests {
         }
     }
 
+    @Test func test_adapter_peerData_isTheSocketPeer_evenWhenAProxyRewritesTheRemoteIP() async throws {
+        let plug = pipeline([rewriteOn([.forwardedFor]), { conn in
+            let peer = conn.peerData.map { "\(["127.0.0.1", "::1"].contains($0.address)) \($0.port > 0)" } ?? "none"
+            return conn.respond(status: .ok, body: .string("\(peer) \(conn.remoteIP ?? "none")"))
+        }])
+        let app = Application(responder: NexusHummingbirdAdapter(plug: plug))
+
+        try await app.test(.live) { client in
+            let response = try await client.executeRequest(
+                uri: "/", method: .get, headers: [HTTPField.Name("X-Forwarded-For")!: "203.0.113.9"], body: nil)
+            #expect(String(buffer: response.body) == "true true 203.0.113.9")
+        }
+    }
+
     @Test func test_adapter_failingAsyncBeforeSend_returns500() async throws {
         struct StoreDown: Error {}
         let plug: Plug = { conn in
