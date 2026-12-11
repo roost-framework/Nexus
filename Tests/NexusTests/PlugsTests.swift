@@ -67,6 +67,23 @@ struct RequestIdTests {
         #expect(result.requestId == "generated")
     }
 
+    @Test(arguments: [
+        "x\" level=error user=\"admin\" req=\"", "0123456789 0123456789", "0123456789\t0123456789",
+        "01234567890123456789é", "0123456789;0123456789",
+    ])
+    func test_requestId_inboundIdWithOtherCharacters_isReplaced(id: String) async throws {
+        let result = try await requestId(generator: { "generated" })(inbound(id))
+        #expect(result.requestId == "generated")
+    }
+
+    @Test(arguments: [
+        "6F9619FF-8B86-D011-B42D-00C04FC964FF", "F_ZOqXJ0PmhOrWsAAAAh", "req.0123:4567_89-ab+cd/ef==",
+    ])
+    func test_requestId_inboundIdOfTokenCharacters_isReused(id: String) async throws {
+        let result = try await requestId(generator: { "generated" })(inbound(id))
+        #expect(result.requestId == id)
+    }
+
     @Test func test_requestId_customHeader_isReadAndWritten() async throws {
         let id = "trace-0123456789-abcdef"
         let plug = requestId(generator: { "generated" }, headerName: "X-Trace-Id")

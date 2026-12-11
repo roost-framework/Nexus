@@ -5,6 +5,15 @@ extension Connection {
     /// Returns `nil` when the request has no authority.
     public var host: String? { authorityParts?.host }
 
+    /// The request's media type: its `Content-Type` without parameters,
+    /// trimmed and lowercased, or `""` without one. Compare it whole: a
+    /// supported type mentioned in a parameter is not that type.
+    package var requestMediaType: String {
+        guard let contentType = request.headerFields[.contentType] else { return "" }
+        let mediaType = contentType.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        return mediaType.trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
     /// The URL scheme of the request (for example, `"https"`).
     public var scheme: String? { request.scheme }
 
@@ -72,4 +81,10 @@ extension Connection {
         }
         return (host, port, true)
     }
+}
+
+/// Whether `mediaType` is JSON: `application/json`, or a type ending in
+/// `+json` such as `application/vnd.api+json`, as `Plug.Parsers.JSON` accepts.
+package func isJSONMediaType(_ mediaType: String) -> Bool {
+    mediaType == "application/json" || (mediaType.hasPrefix("application/") && mediaType.hasSuffix("+json"))
 }

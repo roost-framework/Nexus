@@ -187,6 +187,9 @@ extension Connection {
     /// would be overkill. For complex or nested structures, prefer
     /// ``decode(as:decoder:)``.
     ///
+    /// The `Content-Type` is not checked, as in ``decode(as:decoder:)``: a
+    /// route that trusts a session cookie needs ``csrfProtection(_:)``.
+    ///
     /// ```swift
     /// POST("/webhook") { conn in
     ///     let json = try conn.jsonBody()

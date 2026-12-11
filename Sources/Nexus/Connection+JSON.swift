@@ -7,6 +7,11 @@ extension Connection {
 
     /// Decodes the buffered request body as JSON into the given type.
     ///
+    /// The `Content-Type` is not checked: another site can send JSON as
+    /// `text/plain` without a CORS preflight. A route that trusts a session
+    /// cookie needs ``csrfProtection(_:)``, or ``Connection/parsedJSON``
+    /// after ``bodyParser(_:)``, which parses only JSON media types.
+    ///
     /// - Parameters:
     ///   - type: The `Decodable` type to decode into.
     ///   - decoder: The JSON decoder to use. Defaults to a stock `JSONDecoder()`.

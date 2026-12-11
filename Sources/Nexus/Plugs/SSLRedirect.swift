@@ -22,6 +22,12 @@ import HTTPTypes
 /// Behind a proxy that terminates TLS, run ``rewriteOn(_:)`` first so the
 /// scheme reflects the original request.
 ///
+/// Without `host`, the redirect goes to the request's host, which the client
+/// chooses, or the proxy with `rewriteOn(.forwardedHost)`. A host that is not
+/// a host name or an IP address is answered 400 rather than copied into
+/// `Location`. A cache in front of the application may still store a 301 to
+/// another host it was sent, so pass `host` in production.
+///
 /// - Parameters:
 ///   - host: The host to redirect to. Defaults to the request's host.
 ///   - hsts: Whether HTTPS responses carry `Strict-Transport-Security`.
@@ -56,6 +62,9 @@ public func sslRedirect(
         }
 
         let requestHost = conn.host.map { $0.contains(":") ? "[\($0)]" : $0 }
+        if host == nil, let requestHost = conn.host, !isHostNameOrAddress(requestHost) {
+            return conn.respond(status: .badRequest, body: .string("Bad Request"))
+        }
         let isSafe = conn.request.method == .get || conn.request.method == .head
         copy.response.status = isSafe ? .movedPermanently : .temporaryRedirect
         copy.response.headerFields[.location] = "https://\(host ?? requestHost ?? "localhost")\(conn.request.path ?? "/")"
@@ -63,4 +72,19 @@ public func sslRedirect(
         copy.isHalted = true
         return copy
     }
+}
+
+/// Whether `host` is a host name, an IPv4 address or an IPv6 address without
+/// its brackets: nothing that would change the meaning of a URL around it.
+private func isHostNameOrAddress(_ host: String) -> Bool {
+    !host.isEmpty
+        && host.utf8.allSatisfy { byte in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                UInt8(ascii: "0")...UInt8(ascii: "9"):
+                true
+            default:
+                "-._:".utf8.contains(byte)
+            }
+        }
 }

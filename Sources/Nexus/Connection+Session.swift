@@ -57,6 +57,17 @@ extension Connection {
     /// Whether session writes should be suppressed for this response.
     static let sessionIgnoreKey = "_nexus_session_ignore"
 
+    /// The private data key that forbids every session write for this
+    /// response: set by ``csrfProtection(_:)`` on a refused request, and
+    /// cleared by nothing, unlike `configureSession(ignore:)`.
+    static let sessionLockedKey = "nexus.session.locked"
+
+    /// Whether the session plug may write the session for this response.
+    var mayWriteSession: Bool {
+        privateData[Self.sessionLockedKey] == nil && assigns[Self.sessionIgnoreKey] as? Bool != true
+            && assigns[Self.sessionTouchedKey] as? Bool ?? false
+    }
+
     /// The current session dictionary, or an empty dictionary if no session
     /// has been established.
     var sessionData: [String: String] {

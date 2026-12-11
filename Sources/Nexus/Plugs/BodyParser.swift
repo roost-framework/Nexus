@@ -118,7 +118,8 @@ public func bodyParser(_ config: BodyParserConfig = .init()) -> Plug {
 
         let contentType = conn.request.headerFields[.contentType]
         let lowered = contentType?.lowercased()
-        let parser = lowered.flatMap { type in config.parsers.first { type.contains($0.mediaType) } }
+        let mediaType = conn.requestMediaType
+        let parser = config.parsers.first { $0.accepts(mediaType) }
 
         // A content type nobody handles is refused before the body is read,
         // unless the configuration lets it pass.
@@ -173,12 +174,13 @@ public func bodyParser(_ config: BodyParserConfig = .init()) -> Plug {
 }
 
 extension BodyParserType {
-    /// The media type this parser handles, as it appears in `Content-Type`.
-    fileprivate var mediaType: String {
+    /// Whether this parser reads a body of `mediaType`, lowercased and
+    /// without parameters.
+    fileprivate func accepts(_ mediaType: String) -> Bool {
         switch self {
-        case .json: "application/json"
-        case .urlEncoded: "application/x-www-form-urlencoded"
-        case .multipart: "multipart/form-data"
+        case .json: isJSONMediaType(mediaType)
+        case .urlEncoded: mediaType == "application/x-www-form-urlencoded"
+        case .multipart: mediaType == "multipart/form-data"
         }
     }
 }

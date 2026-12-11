@@ -139,9 +139,7 @@ public func sessionPlug(_ config: SessionConfig) -> Plug {
 
         // --- Write phase (beforeSend) ---
         result = result.registerBeforeSend { c in
-            guard c.assigns[Connection.sessionIgnoreKey] as? Bool != true else { return c }
-            let touched = c.assigns[Connection.sessionTouchedKey] as? Bool ?? false
-            guard touched else { return c }
+            guard c.mayWriteSession else { return c }
 
             let shouldDrop = c.assigns[Connection.sessionDropKey] as? Bool ?? false
             if shouldDrop {

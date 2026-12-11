@@ -172,6 +172,30 @@ struct BodyParserTests {
         #expect(conn.response.status == .ok)
     }
 
+    @Test("A content type is matched on its media type, not on a mention in a parameter", arguments: [
+        "text/plain; x=application/json", "text/plain;application/x-www-form-urlencoded", "application/jsonp",
+    ])
+    func test_bodyParser_contentTypeMentioningASupportedType_isNotParsed(contentType: String) async throws {
+        let body = Data(#"{"email":"attacker@example.com"}"#.utf8)
+
+        let lenient = try await bodyParser()(makeConn(contentType: contentType, body: body))
+        let strict = try await bodyParser(.strict())(makeConn(contentType: contentType, body: body))
+
+        #expect(lenient.parsedJSON == nil)
+        #expect(lenient.bodyParams.isEmpty)
+        #expect(strict.response.status == .unsupportedMediaType)
+    }
+
+    @Test("JSON is recognised by its media type, in any case, and with a +json suffix", arguments: [
+        "application/json", "Application/JSON; charset=utf-8", " application/json ", "application/vnd.api+json",
+        "application/merge-patch+json",
+    ])
+    func test_bodyParser_jsonMediaTypes_areParsed(contentType: String) async throws {
+        let conn = try await bodyParser(.strict())(makeConn(contentType: contentType, body: Data(#"{"a":1}"#.utf8)))
+
+        #expect(try conn.parsedJSON?.int("a") == 1)
+    }
+
     @Test("pass never refuses a content type a parser handles")
     func test_bodyParser_pass_handledContentType_isParsed() async throws {
         let plug = bodyParser(BodyParserConfig(pass: []))

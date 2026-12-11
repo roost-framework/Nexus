@@ -1,6 +1,12 @@
 import Foundation
 import HTTPTypes
 
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
+
 /// A plug that enforces HTTP Basic authentication.
 ///
 /// Parses the `Authorization: Basic <base64>` header and calls the
@@ -49,12 +55,14 @@ public func basicAuth(
 ///     Defaults to `"Nexus"`.
 /// - Returns: A plug that enforces Basic authentication.
 public func basicAuth(username: String, password: String, realm: String = "Nexus") -> Plug {
-    let expectedUsername = Array(username.utf8)
-    let expectedPassword = Array(password.utf8)
+    // Digests have one length, so timing does not tell the expected lengths either.
+    let digest: @Sendable (String) -> [UInt8] = { Array(SHA256.hash(data: Data($0.utf8))) }
+    let expectedUsername = digest(username)
+    let expectedPassword = digest(password)
     return basicAuth(realm: realm) { username, password in
         // Both halves are always compared, so timing does not tell which one is wrong.
-        let usernameMatches = constantTimeEqual(Array(username.utf8), expectedUsername)
-        let passwordMatches = constantTimeEqual(Array(password.utf8), expectedPassword)
+        let usernameMatches = constantTimeEqual(digest(username), expectedUsername)
+        let passwordMatches = constantTimeEqual(digest(password), expectedPassword)
         return usernameMatches && passwordMatches
     }
 }

@@ -77,6 +77,33 @@ struct NestedParamsTests {
             .nestedParams.string(key) == "1")
     }
 
+    @Test func test_nestedParams_depthLimit_is31Brackets() throws {
+        let nested = "a" + String(repeating: "[x]", count: 31)
+        let literal = "a" + String(repeating: "[x]", count: 32)
+        let params = conn("/", method: .post, contentType: "application/x-www-form-urlencoded",
+                          body: "\(nested)=1&\(literal)=2").nestedParams
+
+        var node = try params.object("a")
+        for _ in 1..<31 { node = try node.object("x") }
+        #expect(try node.string("x") == "1")
+        #expect(try params.string(literal) == "2")
+    }
+
+    @Test func test_nestedParams_bracketsWithCombiningMarks_neverNestDeeperThanTheLimit() throws {
+        let key = "a[" + String(repeating: "x][\u{301}", count: 100_000) + "]"
+        let body = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "=1"
+
+        let params = conn("/", method: .post, contentType: "application/x-www-form-urlencoded", body: body).nestedParams
+
+        var depth = 0
+        var node = params
+        while case .some(let object) = node.raw as? [String: Any], let child = object.values.first {
+            depth += 1
+            node = JSONValue(child)
+        }
+        #expect(depth <= 32)
+    }
+
     @Test func test_nestedParams_noParams_isAnEmptyObject() {
         #expect(throws: NexusHTTPError.self) { try conn("/").nestedParams.string("anything") }
     }
@@ -132,5 +159,13 @@ struct NestedParamsTests {
             .nestedParams
 
         #expect(try params.string("id") == "7")
+    }
+
+    @Test func test_nestedParams_bodyOfAnotherMediaType_isLeftOut() throws {
+        let params = conn("/?a=1", method: .post, contentType: "text/plain; x=application/json", body: #"{"b":2}"#)
+            .nestedParams
+
+        #expect(try params.string("a") == "1")
+        #expect(throws: (any Error).self) { try params.int("b") }
     }
 }

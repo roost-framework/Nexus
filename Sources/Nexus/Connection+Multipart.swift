@@ -28,7 +28,7 @@ extension Connection {
         }
 
         guard let contentType = request.headerFields[.contentType],
-              contentType.lowercased().contains("multipart/form-data") else {
+              requestMediaType == "multipart/form-data" else {
             throw NexusHTTPError(
                 .badRequest,
                 message: "Content-Type is not multipart/form-data"

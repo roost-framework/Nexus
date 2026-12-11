@@ -41,12 +41,12 @@ extension Connection {
     }
 
     private var nestedBodyParams: [String: Any] {
-        let contentType = request.headerFields[.contentType]?.lowercased() ?? ""
-        if contentType.contains("application/json") {
+        let mediaType = requestMediaType
+        if isJSONMediaType(mediaType) {
             guard let json = parsedJSON?.raw ?? (try? jsonBody().raw) else { return [:] }
             return json as? [String: Any] ?? ["_json": json]
         }
-        if contentType.contains("application/x-www-form-urlencoded") {
+        if mediaType == "application/x-www-form-urlencoded" {
             guard case .buffered(let data) = requestBody, let body = String(data: data, encoding: .utf8)
             else { return [:] }
             return decodeNestedParams(urlEncodedPairs(body, decodePlus: true))
@@ -72,9 +72,24 @@ private func decodeNestedParams(_ pairs: [(String, String)]) -> [String: Any] {
 private func nestedKeyPath(_ key: String) -> [String] {
     guard key.hasSuffix("]"), let open = key.firstIndex(of: "["), open != key.startIndex else { return [key] }
     let inner = key[key.index(after: open)..<key.index(before: key.endIndex)]
-    let rest = inner.components(separatedBy: "][")
-    guard rest.count < 32 else { return [key] }
-    return [String(key[..<open])] + rest
+    // One pass both counts and splits, so the limit holds for the very
+    // segments made, and a huge key never becomes a huge array.
+    var path = [String(key[..<open])]
+    var segmentStart = inner.startIndex
+    var index = inner.startIndex
+    while index < inner.endIndex {
+        let next = inner.index(after: index)
+        if inner[index] == "]", next < inner.endIndex, inner[next] == "[" {
+            path.append(String(inner[segmentStart..<index]))
+            guard path.count < 32 else { return [key] }
+            segmentStart = inner.index(after: next)
+            index = segmentStart
+        } else {
+            index = next
+        }
+    }
+    path.append(String(inner[segmentStart...]))
+    return path
 }
 
 /// A node under construction. A class, so that inserting a pair touches only

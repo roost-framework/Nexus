@@ -98,6 +98,39 @@ struct SSLRedirectTests {
         #expect(try await plug(makeConnection(path: "/healthy")).isHalted)
     }
 
+    @Test("A host that is not a host name or an IP address is refused, not copied into Location", arguments: [
+        "good.example@evil.example", "evil.example/", "evil.example\\", "evil.example?", "evil.example#",
+        "evil example", "",
+    ])
+    func test_sslRedirect_invalidHost_is400(host: String) async throws {
+        var conn = makeConnection(path: "/x")
+        conn.request.authority = host
+
+        let result = try await sslRedirect()(conn)
+
+        #expect(result.response.status == .badRequest)
+        #expect(result.response.headerFields[.location] == nil)
+        #expect(result.isHalted)
+    }
+
+    @Test func test_sslRedirect_invalidHost_withAConfiguredHost_redirectsThere() async throws {
+        var conn = makeConnection(path: "/x")
+        conn.request.authority = "good.example@evil.example"
+
+        let result = try await sslRedirect(host: "example.com")(conn)
+
+        #expect(result.response.headerFields[.location] == "https://example.com/x")
+    }
+
+    @Test(arguments: [
+        ("my_host.example:8080", "https://my_host.example/"), ("[::1]:8080", "https://[::1]/"),
+        ("192.0.2.1", "https://192.0.2.1/"), ("XN--BCHER-KVA.example", "https://XN--BCHER-KVA.example/"),
+    ])
+    func test_sslRedirect_hostNamesAndAddresses_areRedirected(authority: String, location: String) async throws {
+        let result = try await sslRedirect(excludeHosts: [])(makeConnection(authority: authority))
+        #expect(result.response.headerFields[.location] == location)
+    }
+
     @Test func test_sslRedirect_dropsThePort() async throws {
         let result = try await sslRedirect()(makeConnection(authority: "example.com:8080", path: "/users"))
         #expect(result.response.headerFields[.location] == "https://example.com/users")

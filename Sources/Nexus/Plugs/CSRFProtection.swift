@@ -21,7 +21,8 @@ public struct CSRFConfig: Sendable {
         /// Answer 403 and halt.
         case forbid
         /// Let the request through with an empty session: it runs as a
-        /// signed-out visitor, and nothing it does to the session is kept.
+        /// signed-out visitor, and nothing it does to the session is kept,
+        /// not even a renewal or a drop.
         /// For applications where a session is one of several ways to
         /// authenticate, such as an API that also accepts tokens.
         case clearSession
@@ -180,7 +181,11 @@ private func refuse(_ conn: Connection, _ config: CSRFConfig) -> Connection {
         copy.isHalted = true
         return copy
     case .clearSession:
-        return conn.assign(key: Connection.sessionKey, value: [String: String]()).configureSession(ignore: true)
+        // Locked, not merely ignored: a handler that renews or drops the
+        // session must not write it either (login CSRF).
+        return conn.assign(key: Connection.sessionKey, value: [String: String]())
+            .configureSession(ignore: true)
+            .putPrivate(Connection.sessionLockedKey, value: true)
     }
 }
 

@@ -254,6 +254,26 @@ struct CSRFProtectionTests {
         #expect(sent.response.headerFields[.setCookie] == nil)
     }
 
+    @Test("A forged request cannot sign the victim in or out by renewing or dropping the session", arguments: [
+        "renew", "configure renew", "drop", "clear",
+    ])
+    func test_csrf_clearSession_invalidToken_sessionCannotBeWrittenAtAll(_ how: String) async throws {
+        let conn = connWithSession(["_csrf_token": "stored", "user_id": "42"], method: .post)
+        let result = try await runPipeline(conn, csrfConfig: CSRFConfig(onInvalidToken: .clearSession))
+
+        // A login handler run by a forged form: the attacker's account, then a fresh session.
+        let signedIn = result.putSession(key: "user_id", value: "attacker").deleteCSRFToken()
+        let handled: Connection
+        switch how {
+        case "renew": handled = signedIn.renewSession()
+        case "configure renew": handled = signedIn.configureSession(renew: true)
+        case "drop": handled = signedIn.configureSession(drop: true)
+        default: handled = signedIn.clearSession()
+        }
+
+        #expect(handled.runBeforeSend().response.headerFields[.setCookie] == nil)
+    }
+
     @Test func test_csrf_clearSession_missingStoredToken_emptiesTheSession() async throws {
         let conn = connWithSession(["user_id": "42"], method: .post)
 
