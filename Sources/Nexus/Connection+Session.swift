@@ -57,6 +57,9 @@ extension Connection {
     /// Whether session writes should be suppressed for this response.
     static let sessionIgnoreKey = "_nexus_session_ignore"
 
+    /// Whether a stored session should move to a new id.
+    static let sessionRenewKey = "_nexus_session_renew"
+
     /// The private data key that forbids every session write for this
     /// response: set by ``csrfProtection(_:)`` on a refused request, and
     /// cleared by nothing, unlike `configureSession(ignore:)`.
@@ -142,8 +145,10 @@ extension Connection {
     /// Marks the session for renewal, triggering the session plug to re-issue
     /// the session cookie with a fresh expiry on the next response.
     ///
-    /// This cookie store has no server-side session ID to rotate. Renewal
-    /// reissues the signed data; it does not invalidate previously issued tokens.
+    /// With a ``SessionConfig/store``, the session moves to a new id and the
+    /// old one is deleted: call it when a user signs in, so an id known
+    /// before opens nothing. A cookie session has no id to rotate: renewal
+    /// reissues the signed data and does not invalidate earlier cookies.
     /// Has no effect if no session plug is in the pipeline.
     ///
     /// - Returns: A new connection with the session marked as touched.
@@ -151,6 +156,7 @@ extension Connection {
         assign(key: Connection.sessionTouchedKey, value: true)
             .assign(key: Connection.sessionDropKey, value: false)
             .assign(key: Connection.sessionIgnoreKey, value: false)
+            .assign(key: Connection.sessionRenewKey, value: true)
     }
 
     /// Configures session persistence for this response.
@@ -200,10 +206,13 @@ extension Connection {
     /// let userId = conn.getSession("user_id")
     /// ```
     ///
+    /// With a ``SessionConfig/store`` this method does nothing: loading from
+    /// a store is asynchronous, and only ``sessionPlug(_:)`` does it.
+    ///
     /// - Parameter config: The session configuration.
     /// - Returns: A new connection with session data stored in assigns.
     public func fetchSession(_ config: SessionConfig) -> Connection {
-        guard !isSessionFetched else { return self }
+        guard !isSessionFetched, config.store == nil else { return self }
         let session = reqCookies[config.cookieName].flatMap { token in
             ([config.secret] + config.previousSecrets).lazy.compactMap { secret in
                 SessionPayload.read(token: token, secret: secret, maxAge: config.maxAge, encrypt: config.encrypt)

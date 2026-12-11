@@ -53,6 +53,16 @@ public struct SessionConfig: Sendable {
     /// Changing it invalidates the sessions already handed out.
     public var encrypt: Bool
 
+    /// Where sessions are kept on the server, or `nil`, the default, to keep
+    /// them in the cookie.
+    ///
+    /// With a store, the cookie holds only the session's id, signed with
+    /// ``secret``. The session can outgrow a cookie, is never seen by the
+    /// client, and ``Connection/clearSession(drop:)`` revokes it for every
+    /// copy of the cookie. ``Connection/renewSession()`` moves it to a new
+    /// id. ``encrypt`` does not apply.
+    public var store: (any SessionStore)?
+
     /// Creates a session configuration.
     ///
     /// - Parameters:
@@ -68,6 +78,8 @@ public struct SessionConfig: Sendable {
     ///   - encrypt: Whether to encrypt the cookie. Defaults to `false`.
     ///   - previousSecrets: Former secrets still accepted when reading.
     ///     Each must be at least 32 bytes. Defaults to none.
+    ///   - store: Where to keep sessions on the server. Defaults to `nil`:
+    ///     in the cookie.
     public init(
         secret: Data,
         cookieName: String = "_nexus_session",
@@ -78,7 +90,8 @@ public struct SessionConfig: Sendable {
         httpOnly: Bool = true,
         sameSite: Cookie.SameSite = .lax,
         encrypt: Bool = false,
-        previousSecrets: [Data] = []
+        previousSecrets: [Data] = [],
+        store: (any SessionStore)? = nil
     ) {
         precondition(secret.count >= 32, "SessionConfig.secret must be at least 32 bytes")
         precondition(
@@ -95,6 +108,7 @@ public struct SessionConfig: Sendable {
         self.sameSite = sameSite
         self.encrypt = encrypt
         self.previousSecrets = previousSecrets
+        self.store = store
     }
 }
 
@@ -135,6 +149,9 @@ public func sessionPlug(_ config: SessionConfig) -> Plug {
         // Fetch once so a nested pipeline cannot discard earlier session changes.
         let hookKey = "nexus.session.\(config.cookieName)"
         guard conn.privateData[hookKey] == nil else { return conn }
+        if let store = config.store {
+            return try await storedSession(conn.putPrivate(hookKey, value: true), config, store)
+        }
         var result = conn.fetchSession(config).putPrivate(hookKey, value: true)
 
         // --- Write phase (beforeSend) ---
@@ -171,4 +188,79 @@ public func sessionPlug(_ config: SessionConfig) -> Plug {
 
         return result
     }
+}
+
+/// The session plug for a ``SessionConfig/store``: loads the session named by
+/// the cookie and saves it before the response is sent.
+private func storedSession(_ conn: Connection, _ config: SessionConfig, _ store: any SessionStore) async throws
+    -> Connection
+{
+    let idKey = "nexus.session.\(config.cookieName).id"
+    var id: String?
+    if let token = conn.reqCookies[config.cookieName] {
+        id = ([config.secret] + config.previousSecrets).lazy
+            .compactMap { MessageSigning.verify(token: token, secret: $0) }
+            .first.map { String(decoding: $0, as: UTF8.self) }
+            // Only what newSessionID makes: another token signed with the
+            // secret, a cookie-mode session say, never reaches the store.
+            .flatMap { isSessionID($0) ? $0 : nil }
+    }
+    var data: [String: String]?
+    if let id { data = try await store.load(id: id) }
+    if data == nil { id = nil }
+
+    var loaded = conn.assign(key: Connection.sessionKey, value: data ?? [:])
+    if let id { loaded = loaded.putPrivate(idKey, value: id) }
+    return loaded
+        .registerBeforeSend { (c: Connection) async throws -> Connection in
+            guard c.mayWriteSession else { return c }
+            let current = c.privateData[idKey] as? String
+
+            if c.assigns[Connection.sessionDropKey] as? Bool ?? false {
+                if let current { try await store.delete(id: current) }
+                return c.deleteRespCookie(config.cookieName, path: config.path, domain: config.domain)
+            }
+
+            var saveID = current ?? newSessionID()
+            if let current, c.assigns[Connection.sessionRenewKey] as? Bool ?? false {
+                // A new id after sign-in: an id known before it opens nothing.
+                try await store.delete(id: current)
+                saveID = newSessionID()
+            } else if let current, try await store.load(id: current) == nil {
+                // Deleted while this request ran, by a sign-out say: writing
+                // it back would undo that.
+                return c
+            }
+            try await store.save(id: saveID, data: c.sessionData, maxAge: config.maxAge)
+            return c.putRespCookie(Cookie(
+                name: config.cookieName,
+                value: MessageSigning.sign(payload: Data(saveID.utf8), secret: config.secret),
+                path: config.path,
+                domain: config.domain,
+                maxAge: config.maxAge,
+                secure: config.secure,
+                httpOnly: config.httpOnly,
+                sameSite: config.sameSite
+            ))
+        }
+}
+
+/// 32 random bytes from the system generator, which is cryptographically
+/// secure on every supported platform.
+private func newSessionID() -> String {
+    Base64URL.encode(Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }))
+}
+
+/// Whether `id` has the shape of a ``newSessionID()``: 43 Base64URL characters.
+private func isSessionID(_ id: String) -> Bool {
+    id.utf8.count == 43
+        && id.utf8.allSatisfy { byte in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "-"), UInt8(ascii: "_"):
+                true
+            default:
+                false
+            }
+        }
 }

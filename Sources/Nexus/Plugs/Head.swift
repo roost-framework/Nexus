@@ -5,7 +5,7 @@ import HTTPTypes
 ///
 /// Per RFC 9110 §9.3.2, a server MUST respond to HEAD identically to GET
 /// except it MUST NOT return a body. This plug rewrites HEAD to GET before
-/// routing, and registers a ``Connection/registerBeforeSend(_:)`` callback
+/// routing, and registers a `registerBeforeSend(_:)` callback
 /// to strip the response body while preserving headers like `Content-Length`.
 ///
 /// Place this early in the pipeline, before the router:

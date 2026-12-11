@@ -235,6 +235,39 @@ struct HummingbirdAdapterTests {
         }
     }
 
+    @Test func test_adapter_sessionStore_savesTheSessionBeforeResponding() async throws {
+        let session = sessionPlug(SessionConfig(secret: Data(repeating: 7, count: 32), store: MemorySessionStore()))
+        let plug: Plug = { conn in
+            let conn = try await session(conn)
+            if conn.request.path == "/sign-in" {
+                return conn.putSession(key: "user_id", value: "42").respond(status: .ok, body: .string("hello"))
+            }
+            return conn.respond(status: .ok, body: .string(conn.getSession("user_id") ?? "nobody"))
+        }
+
+        try await withApp(plug: plug) { client in
+            let signIn = try await client.executeRequest(uri: "/sign-in", method: .get, headers: [:], body: nil)
+            let setCookie = try #require(signIn.headers[.setCookie])
+            let cookie = String(setCookie.prefix { $0 != ";" })
+
+            let next = try await client.executeRequest(uri: "/", method: .get, headers: [.cookie: cookie], body: nil)
+            #expect(String(buffer: next.body) == "42")
+        }
+    }
+
+    @Test func test_adapter_failingAsyncBeforeSend_returns500() async throws {
+        struct StoreDown: Error {}
+        let plug: Plug = { conn in
+            conn.registerBeforeSend { _ async throws -> Connection in throw StoreDown() }
+                .respond(status: .ok, body: .string("hello"))
+        }
+
+        try await withApp(plug: plug) { client in
+            let response = try await client.executeRequest(uri: "/", method: .get, headers: [:], body: nil)
+            #expect(response.status == .internalServerError)
+        }
+    }
+
     @Test func test_adapter_emptyBody_returnsEmptyResponse() async throws {
         let plug: Plug = { conn in
             conn.respond(status: .noContent)

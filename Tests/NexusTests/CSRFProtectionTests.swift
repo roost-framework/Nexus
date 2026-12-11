@@ -274,6 +274,22 @@ struct CSRFProtectionTests {
         #expect(handled.runBeforeSend().response.headerFields[.setCookie] == nil)
     }
 
+    @Test func test_csrf_clearSession_invalidToken_storedSessionIsNotWritten() async throws {
+        let config = SessionConfig(secret: secret, store: MemorySessionStore())
+        let session = try await sessionPlug(config)(buildConn())
+        let withToken = csrfToken(conn: session).1
+        let cookie = try #require(try await withToken.putSession(key: "user_id", value: "42").runAllBeforeSend()
+            .response.headerFields[.setCookie]).prefix { $0 != ";" }
+
+        let forged = try await csrfProtection(CSRFConfig(onInvalidToken: .clearSession))(
+            try await sessionPlug(config)(buildConn(method: .post, cookies: String(cookie))))
+        let sent = try await forged.putSession(key: "user_id", value: "attacker").renewSession().runAllBeforeSend()
+
+        #expect(sent.response.headerFields[.setCookie] == nil)
+        // The victim's session is untouched.
+        #expect(try await sessionPlug(config)(buildConn(cookies: String(cookie))).getSession("user_id") == "42")
+    }
+
     @Test func test_csrf_clearSession_missingStoredToken_emptiesTheSession() async throws {
         let conn = connWithSession(["user_id": "42"], method: .post)
 

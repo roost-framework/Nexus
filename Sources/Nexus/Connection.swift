@@ -54,10 +54,15 @@ public struct Connection: Sendable {
     /// Callbacks invoked in LIFO order just before the response is delivered.
     ///
     /// Each callback receives the connection and returns a (possibly modified)
-    /// connection. Registered via ``registerBeforeSend(_:)``, executed via
-    /// ``runBeforeSend()``. The server adapter is responsible for calling
-    /// `runBeforeSend()` before serializing the response.
+    /// connection. Registered via `registerBeforeSend(_:)`, executed via
+    /// ``runAllBeforeSend()``, which the server adapter must call before
+    /// serializing the response. ``runBeforeSend()`` runs only these
+    /// synchronous callbacks: an adapter that calls it alone skips the
+    /// asynchronous ones, such as the save of a server-side session.
     public var beforeSend: [@Sendable (Connection) -> Connection]
+
+    /// Asynchronous callbacks, run after ``beforeSend`` by ``runAllBeforeSend()``.
+    var asyncBeforeSend: [@Sendable (Connection) async throws -> Connection]
 
     // MARK: - Init
 
@@ -75,6 +80,7 @@ public struct Connection: Sendable {
         self.assigns = [:]
         self.privateData = [:]
         self.beforeSend = []
+        self.asyncBeforeSend = []
     }
 }
 

@@ -112,7 +112,18 @@ extension NexusHummingbirdAdapter: HTTPResponder {
         }
 
         // 3. Run lifecycle hooks before serializing the response (ADR-006)
-        let finalResult = result.runBeforeSend()
+        let finalResult: Connection
+        do {
+            finalResult = try await result.runAllBeforeSend()
+        } catch {
+            if !(error is CancellationError) {
+                context.logger.error(
+                    "Nexus before-send callback failed",
+                    metadata: ["error": "\(String(reflecting: error))"]
+                )
+            }
+            return Response(status: .internalServerError)
+        }
 
         // 4. Convert Nexus Connection → Hummingbird Response
         let responseBody: HummingbirdCore.ResponseBody
