@@ -1,3 +1,5 @@
+import Foundation
+
 // MARK: - Lifecycle Hooks
 
 extension Connection {
@@ -71,6 +73,76 @@ extension Connection {
         for callback in asyncBeforeSend.reversed() {
             result = try await callback(result)
         }
+        // Last, so that the callbacks see the body and connection as sent.
+        let callbacks = Array(result.beforeChunk.reversed())
+        result.beforeChunk = []
+        if !callbacks.isEmpty {
+            let sent = result
+            result.responseBody = result.responseBody.beforeEachChunk { chunk in
+                for callback in callbacks { try await callback(sent, chunk) }
+            }
+        }
         return result
+    }
+
+    /// Registers a callback that runs before each chunk of a streamed
+    /// response body is written, as `register_before_chunk` does in Plug.
+    ///
+    /// It receives the connection as sent, after every before-send callback,
+    /// and the chunk. Callbacks run the last registered first. A
+    /// `.buffered` body is sent whole, not in chunks, and calls none.
+    /// Throwing aborts the response, as a failing stream does.
+    ///
+    /// ```swift
+    /// conn.registerBeforeChunk { conn, chunk in
+    ///     metrics.recordBytes(chunk.count, route: conn.requestPath)
+    /// }
+    /// ```
+    ///
+    /// ``runAllBeforeSend()`` puts the callbacks around the body, so they
+    /// need an adapter that calls it.
+    ///
+    /// - Parameter callback: Called with the connection and the chunk.
+    /// - Returns: A connection with the callback registered.
+    public func registerBeforeChunk(
+        _ callback: @escaping @Sendable (Connection, Data) async throws -> Void
+    ) -> Connection {
+        var copy = self
+        copy.beforeChunk.append(callback)
+        return copy
+    }
+}
+
+extension ResponseBody {
+    /// The same body, calling `observe` before each chunk is written.
+    fileprivate func beforeEachChunk(_ observe: @escaping @Sendable (Data) async throws -> Void) -> ResponseBody {
+        switch self {
+        case .empty, .buffered:
+            return self
+        case .stream(let stream):
+            return .producer { writer in
+                for try await chunk in stream {
+                    try await observe(chunk)
+                    try await writer.write(chunk)
+                }
+            }
+        case .producer(let produce):
+            return .producer { writer in
+                var observed: any ResponseBodyWriter = ObservedWriter(base: writer, observe: observe)
+                defer { if let observed = observed as? ObservedWriter { writer = observed.base } }
+                try await produce(&observed)
+            }
+        }
+    }
+}
+
+/// A writer that calls `observe` before passing each chunk on.
+private struct ObservedWriter: ResponseBodyWriter {
+    var base: any ResponseBodyWriter
+    let observe: @Sendable (Data) async throws -> Void
+
+    mutating func write(_ data: Data) async throws {
+        try await observe(data)
+        try await base.write(data)
     }
 }

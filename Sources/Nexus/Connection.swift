@@ -64,6 +64,9 @@ public struct Connection: Sendable {
     /// Asynchronous callbacks, run after ``beforeSend`` by ``runAllBeforeSend()``.
     var asyncBeforeSend: [@Sendable (Connection) async throws -> Connection]
 
+    /// Callbacks run before each chunk of a streamed response body.
+    var beforeChunk: [@Sendable (Connection, Data) async throws -> Void]
+
     // MARK: - Init
 
     /// Creates a new `Connection` from the given HTTP request.
@@ -81,6 +84,7 @@ public struct Connection: Sendable {
         self.privateData = [:]
         self.beforeSend = []
         self.asyncBeforeSend = []
+        self.beforeChunk = []
     }
 }
 
