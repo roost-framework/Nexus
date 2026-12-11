@@ -549,7 +549,8 @@ let router = Router {
 ```
 
 A request for another host does not see the group: it falls through to the routes that follow. Behind a proxy, run
-`rewriteOn` first so the host is the one the client asked for.
+`rewriteOn` first so the host is the one the client asked for. WebSocket routes take the same `host`, with an array
+of `WS` routes in place of a route builder; see [Defining WebSocket Routes](#defining-websocket-routes).
 
 ### JSON Handling
 
@@ -569,6 +570,11 @@ POST("/users") { conn in
     return try conn.json(status: .created, value: user)
 }
 ```
+
+`decode(as:)` and `jsonBody()` read the body whatever its `Content-Type`. Another site can send JSON as `text/plain`
+from a form or a `fetch`, without a CORS preflight. So a route that reads JSON and trusts a session cookie needs
+`csrfProtection`, as a form route does. Otherwise read `conn.parsedJSON` after `bodyParser()`, which parses only
+`application/json` and `+json` bodies.
 
 For dynamic JSON access without a struct:
 
@@ -667,6 +673,34 @@ let app = pipeline([
 ```
 
 `pass` and `rejectMalformed` are also plain options of `BodyParserConfig`, to turn on one without the other.
+
+#### Uploads on Disk
+
+By default the adapter reads the whole body into memory, within `maxRequestBodySize`, before the pipeline runs. For
+large uploads, let it stream multipart bodies instead: `bodyParser()` then writes each file to disk as it arrives, as
+`Plug.Upload` does, and keeps only the text fields in memory.
+
+```swift
+let adapter = NexusHummingbirdAdapter(plug: app, streamMultipartUpTo: 100_000_000)   // 100 MB
+
+POST("/avatar") { conn in
+    guard let path = conn.uploadedFile("avatar")?.path else {   // the file on disk
+        throw NexusHTTPError(.badRequest, message: "No avatar")
+    }
+    try FileManager.default.moveItem(atPath: path, toPath: avatarPath(for: conn))
+    return conn.respond(status: .created)
+}
+```
+
+- A body longer than `streamMultipartUpTo` gets 413, as does one over the `maxBodySize` of `bodyParser`, one of more
+  than 1,000 parts, files included, and one whose text fields come to more than 1 MB together.
+- The files of a request are deleted when it is over, whether it succeeded or not: move or copy one to keep it.
+  Only the server's user can read them. `upload.data` maps the file into memory, and is empty once it is deleted.
+  Do not send an upload back in the response, the file is gone before the body is written.
+- `upload.filename` is chosen by the client; the file on disk has a random name.
+- A streamed body can be read only once, so a multipart body that cannot be read gets 400 even from a lenient
+  `bodyParser`. Other content types are still read into memory, within `maxBodySize`.
+- Only `bodyParser()` reads a streamed body: `conn.multipartParams()` needs a buffered one.
 
 ### Cookies
 
@@ -828,6 +862,21 @@ let app = pipeline([
 ```
 
 Only GET and HEAD requests are handled. When a file is not found, the plug sets 404 **without halting** -- downstream plugs can still handle the path.
+Paths are percent-decoded, so `/static/hello%20world.txt` serves `hello world.txt`; a segment that decodes to `..`, a
+slash, a backslash or a NUL byte is refused with 403.
+
+To serve from the root of the site, list what may be served, like `only` and `only_matching` in `Plug.Static`. Any
+other request passes through without a look at the disk. `onlyPaths` takes first path segments as they appear in the
+URL; `onlyPathPrefixes` serves the first segments starting with one of its prefixes, for digested files at the root:
+
+```swift
+let assets = staticFiles(StaticFilesConfig(
+    at: "/",
+    from: "./public",
+    onlyPaths: ["assets", "images", "robots.txt"],
+    onlyPathPrefixes: ["favicon"]           // favicon.ico, favicon-3f2a1c.ico
+))
+```
 
 Extension filtering with `only` and `except`:
 
@@ -884,6 +933,38 @@ to the new secret the next time it changes. Remove the old secret once `maxAge` 
 ```swift
 sessionPlug(SessionConfig(secret: newSecret, previousSecrets: [oldSecret]))
 ```
+
+#### Server-Side Sessions
+
+Pass a `store` to keep sessions on the server, the equivalent of the `store` option of `Plug.Session`. The cookie then
+holds only the session's id, signed with `secret`. The session can outgrow a cookie and the client never sees it.
+`clearSession()` deletes it from the store, so a copy of the cookie taken earlier opens nothing, not even in a request
+already running with it. `renewSession()` moves it to a new id: call it when a user signs in.
+
+```swift
+let sessions = sessionPlug(SessionConfig(secret: secret, store: RedisSessionStore(client: redis)))
+```
+
+A store implements three asynchronous methods; an error thrown by one fails the request with 500. `MemorySessionStore`
+keeps sessions in the memory of the process, for development and tests.
+
+```swift
+struct RedisSessionStore: SessionStore {
+    let client: RedisClient   // stands for your Redis client
+
+    func load(id: String) async throws -> [String: String]? {
+        try await client.get("session:\(id)").map { try JSONDecoder().decode([String: String].self, from: $0) }
+    }
+    func save(id: String, data: [String: String], maxAge: Int?) async throws {
+        try await client.set("session:\(id)", to: JSONEncoder().encode(data), expiresIn: maxAge)
+    }
+    func delete(id: String) async throws {
+        try await client.delete("session:\(id)")
+    }
+}
+```
+
+With a store, only `sessionPlug` loads the session: `fetchSession(_:)` cannot wait on the store and does nothing.
 
 #### Reading and Writing
 
@@ -1000,8 +1081,21 @@ GET("/form") { conn in
 
 Call `conn.deleteCSRFToken()` when a user signs in, so a token handed out before sign-in stops working.
 
+A form that posts to another host takes a token tied to that host, as `get_csrf_token_for` makes in Plug. If it
+leaks to the other application, it is useless against this one. `allowHosts` lists the other hosts whose tokens this
+application accepts. An entry starting with a dot allows every host that ends with it:
+
+```swift
+let (token, conn) = csrfToken(for: "https://uploads.example.com/new", conn: conn)
+
+csrfProtection(CSRFConfig(allowHosts: [".example.com"]))   // on uploads.example.com's side, if it is another app
+```
+
 `CSRFConfig(onInvalidToken: .clearSession)` lets an invalid request through with an empty session, in place of
-answering 403: the request runs as a signed-out visitor and nothing it does to the session is kept. This suits an API
+answering 403: the request runs as a signed-out visitor and nothing it does to the session is kept, not even a
+`renewSession()` or a drop, so a forged login form cannot sign the user in to the attacker's account. Only the session
+is emptied: put `csrfProtection` before any plug that reads the session, such as one that loads the current user. This
+suits an API
 where the session is one of several ways to authenticate. It is the `with: :clear_session` of `Plug.CSRFProtection`.
 
 ### Error Rescue
@@ -1036,7 +1130,21 @@ let addTimingHeader: Plug = { conn in
 }
 ```
 
-The server adapter calls `connection.runBeforeSend()` before serializing the response.
+A callback that waits on I/O is asynchronous: pass an `async` closure to the same `registerBeforeSend`. Asynchronous
+callbacks run after the synchronous ones, the last registered first, and an error thrown by one fails the request with
+500. Server-side sessions save themselves this way.
+
+`registerBeforeChunk` runs a callback before each chunk of a streamed body, as `register_before_chunk` does in Plug. It
+receives the connection as sent and the chunk. A buffered body is sent whole and calls none:
+
+```swift
+conn.registerBeforeChunk { conn, chunk in
+    metrics.recordBytes(chunk.count, route: conn.requestPath)
+}
+```
+
+The server adapter calls `connection.runAllBeforeSend()` before serializing the response. An adapter of your own must
+call it too: `runBeforeSend()` runs only the synchronous callbacks, and does not set up the before-chunk ones.
 
 ### Service Injection
 
@@ -1102,6 +1210,7 @@ Convenience accessors on `Connection`:
 conn.requestId  // String? -- shorthand for conn[RequestIdKey.self]
 conn.session    // [String: String]?
 conn.remoteIP   // String?
+conn.peerData   // PeerData? -- the socket's peer (address, port), which rewriteOn leaves alone
 ```
 
 #### Backward Compatibility
@@ -1155,6 +1264,14 @@ let echo = WS("/ws/echo", onUpgrade: { conn in
         break
     }
 })
+```
+
+`host` limits WebSocket routes to one host, or to every host starting with a prefix that ends with a dot, as it does
+for HTTP routes. A request for another host tries the routes that follow:
+
+```swift
+let sockets = host("api.") { [echo] } + [WS("/ws/status", onUpgrade: upgrade, onMessage: status)]
+let app = Application(responder: adapter, server: .nexusWebSocket(routes: sockets))
 ```
 
 #### Pushing from the Server
@@ -1308,7 +1425,7 @@ The adapter:
 | `corsPlug()` | Adds `Access-Control-*` headers. Handles OPTIONS preflight with 204 No Content. | `corsPlug()` or `corsPlug(CORSConfig(allowedOrigin: "https://example.com"))` |
 | `basicAuth()` | Parses `Authorization: Basic` header. Validates with a closure, or against one fixed pair compared in constant time. Returns 401 with `WWW-Authenticate` on failure. Stores username in `assigns["basic_auth_username"]`. `conn.parseBasicAuth()`, `conn.requestBasicAuth()` and `encodeBasicAuth()` are the building blocks. | `basicAuth(username: "admin", password: secret)` or `basicAuth { user, pass in try await check(user, pass) }` |
 | `sslRedirect()` | Redirects non-HTTPS requests to HTTPS (301 for GET and HEAD, 307 otherwise) and sends `Strict-Transport-Security` on HTTPS responses. `localhost` and `127.0.0.1` are left alone by default. | `sslRedirect()` or `sslRedirect(expires: 300, excludePaths: ["/health"])` |
-| `sessionPlug()` | Signed cookie-based sessions with HMAC-SHA256 (CryptoKit). Reads/writes session data via `beforeSend`. | `sessionPlug(SessionConfig(secret: mySecret))` |
+| `sessionPlug()` | Signed cookie-based sessions with HMAC-SHA256 (CryptoKit), or sessions kept in a `SessionStore` with only their id in the cookie. Reads/writes session data via `beforeSend`. | `sessionPlug(SessionConfig(secret: mySecret))` |
 | `csrfProtection()` | Token-based CSRF prevention. Validates on POST/PUT/PATCH/DELETE. Requires `sessionPlug`. | `csrfProtection()` or `csrfProtection(CSRFConfig(formParam: "authenticity_token"))` |
 | `staticFiles()` | Serves a directory of static files from a URL prefix. Path traversal protection, extension filtering, `ETag` revalidation, byte ranges, precompressed `.gz` and `.br` files. | `staticFiles(StaticFilesConfig(at: "/static", from: "./public"))` |
 | `rescueErrors()` | Catches `NexusHTTPError` and converts to halted responses. Non-Nexus errors propagate. | `rescueErrors(pipeline([...]))` |

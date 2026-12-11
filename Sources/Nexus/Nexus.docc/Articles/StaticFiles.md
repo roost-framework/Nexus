@@ -63,6 +63,25 @@ let files = staticFiles(StaticFilesConfig(
 ))
 ```
 
+### Serving from the Root
+
+Served from `"/"`, the plug would look up every request on disk. List what may
+be served instead, as `only` and `only_matching` do in `Plug.Static`:
+
+```swift
+let assets = staticFiles(StaticFilesConfig(
+    at: "/",
+    from: "./public",
+    onlyPaths: ["assets", "images", "robots.txt"],
+    onlyPathPrefixes: ["favicon"]   // favicon.ico, favicon-3f2a1c.ico
+))
+```
+
+`onlyPaths` names first path segments, as they appear in the URL.
+`onlyPathPrefixes` also serves the first segments that start with one of its
+prefixes, for digested files at the root. Any other request passes through
+untouched, without a look at the disk.
+
 ## Behavior
 
 ### Methods
@@ -129,10 +148,14 @@ let app = pipeline([
 
 The plug includes multiple layers of path traversal protection:
 
-1. **Segment check** — rejects paths containing `..` segments with 403 Forbidden
-2. **Null byte check** — rejects paths containing null bytes
-3. **Resolved path validation** — after resolving symlinks, verifies the final
-   path is still under the configured root directory
+1. **Segment check** — each segment is percent-decoded, and one that is `..`
+   or decodes to a slash, a backslash or a NUL byte is refused with 403
+   Forbidden. A malformed percent sequence gets 400 Bad Request.
+2. **Hidden paths** — a segment starting with a dot, such as `.env` or `.git`,
+   is never served; `.well-known` is the exception.
+3. **Normalized path validation** — the normalized path must still be under
+   the configured root directory. Symbolic links inside the root are followed,
+   as in `Plug.Static`: do not link to files that must stay private.
 
 ### MIME Types
 

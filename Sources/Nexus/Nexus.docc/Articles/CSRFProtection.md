@@ -100,12 +100,32 @@ let csrf = csrfProtection(CSRFConfig(
 By default a request whose token is missing or wrong is answered 403. With
 `onInvalidToken: .clearSession` it goes through with an empty session
 instead: it runs as a signed-out visitor, and nothing it does to the session
-is kept. Use it when the session is one of several ways to authenticate,
+is kept, not even a renewal or a drop, so a forged form cannot sign the
+user in to another account or out of their own. Only the session is
+emptied: put `csrfProtection` before any plug that reads the session, such
+as one that loads the current user, or that plug will have acted on the
+real session already. Use it when the session is one of several ways to authenticate,
 such as an API that also accepts tokens.
 
 ```swift
 let csrf = csrfProtection(CSRFConfig(onInvalidToken: .clearSession))
 ```
+
+### Forms That Post to Another Host
+
+A form whose action is on another host, `https://uploads.example.com/new`
+say, takes a token from ``csrfToken(for:conn:config:)``. The token names
+that host, and ``csrfProtection(_:)`` accepts it only on that host, or on
+one listed in ``CSRFConfig/allowHosts``. A token that leaks to the other
+host is then useless against this one. For a path, the function returns
+the usual token.
+
+```swift
+let (token, conn) = csrfToken(for: "https://uploads.example.com/new", conn: conn)
+```
+
+An entry of `allowHosts` that starts with a dot allows every host ending
+with it: `".example.com"` allows `api.example.com`, not `example.com`.
 
 ### Signing In
 
@@ -119,4 +139,5 @@ out before sign-in may be known to someone else; the next call to
 - ``CSRFConfig``
 - ``csrfProtection(_:)``
 - ``csrfToken(conn:config:)``
+- ``csrfToken(for:conn:config:)``
 - ``Connection/deleteCSRFToken(_:)``

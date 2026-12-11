@@ -113,7 +113,35 @@ POST("/logout") { conn in
 - `maxAge` is enforced by the server from a signed timestamp, so a copied cookie stops working
   once it is older than `maxAge`. The timestamp is refreshed whenever the session is written.
 - A cookie store cannot revoke one session: after `clearSession()`, a copy of the cookie taken
-  earlier stays valid until `maxAge` has passed.
+  earlier stays valid until `maxAge` has passed. Keep sessions in a store when that matters.
+
+## Keeping Sessions on the Server
+
+Pass a ``SessionStore`` as `store` to ``SessionConfig``, the equivalent of the
+`store` option of `Plug.Session`. The cookie then holds only the session's id,
+signed with `secret`; the session itself stays on the server.
+
+```swift
+let sessions = sessionPlug(SessionConfig(secret: secret, store: MemorySessionStore()))
+```
+
+- The session can outgrow a cookie, and the client never sees it.
+- ``Connection/clearSession(drop:)`` deletes it from the store: a copy of the
+  cookie taken earlier opens nothing. A request still running with that
+  cookie does not write the session back: before saving a session it loaded,
+  the plug checks that the store still has it.
+- ``Connection/renewSession()`` moves it to a new id and deletes the old one.
+  Call it when a user signs in, so an id known before sign-in is useless.
+- The session is loaded by ``sessionPlug(_:)`` and saved by an asynchronous
+  before-send callback, after the handler has run. An error thrown by the store
+  fails the request.
+- Only an id the plug made reaches the store: 43 Base64URL characters. Another
+  token signed with the same secret, such as an old cookie-mode session, is
+  ignored before the store is asked.
+
+``MemorySessionStore`` keeps sessions in the memory of the process, for
+development and tests. For production, implement ``SessionStore`` over Redis
+or a database: `load(id:)`, `save(id:data:maxAge:)` and `delete(id:)`.
 
 ## Using MessageSigning Directly
 
@@ -138,6 +166,10 @@ if let payload = MessageSigning.verify(token: token, secret: secret) {
 ### Configuration
 - ``SessionConfig``
 - ``sessionPlug(_:)``
+
+### Server-Side Sessions
+- ``SessionStore``
+- ``MemorySessionStore``
 
 ### Crypto
 - ``MessageSigning``

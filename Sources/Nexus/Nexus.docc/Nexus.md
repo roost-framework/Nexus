@@ -45,10 +45,13 @@ let app = pipeline([
 - ``MessageSigning``
 - ``SignedToken``
 - ``SessionConfig``
+- ``SessionStore``
+- ``MemorySessionStore``
 - ``CSRFConfig``
 - ``sessionPlug(_:)``
 - ``csrfProtection(_:)``
 - ``csrfToken(conn:config:)``
+- ``csrfToken(for:conn:config:)``
 
 ### Static File Serving
 
@@ -73,11 +76,13 @@ let app = pipeline([
 - ``Cookie``
 - ``JSONValue``
 - ``Connection/nestedParams``
+- ``PeerData``
 
 ### Streaming
 
 - ``ResponseBodyWriter``
 - ``Connection/sendChunked(status:handler:)``
+- ``Connection/registerBeforeChunk(_:)``
 - ``Connection/sseEvent(contentType:body:)``
 - ``SSEEvent``
 - ``sseEvent(data:event:id:retry:)``

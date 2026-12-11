@@ -7,6 +7,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `host` limits WebSocket routes to one host, as it does for HTTP routes: `host("api.") { [WS(...)] }`. `WSRoute` has
+  a `host` property and `matches(host:)`, which the Hummingbird adapter checks before upgrading.
+- Server-side sessions, the equivalent of the `store` option of `Plug.Session`. `SessionConfig(store:)` takes a
+  `SessionStore`, and the session cookie then holds only the session's id, signed. `clearSession()` deletes the
+  session from the store, so an earlier copy of the cookie opens nothing, and a request still running with it does
+  not write it back. `renewSession()` moves it to a new id.
+  `MemorySessionStore` keeps sessions in memory, for development and tests.
+- Asynchronous before-send callbacks: `registerBeforeSend` takes an `async throws` closure as well. They run after the
+  synchronous ones, the last registered first, when the adapter calls the new `Connection.runAllBeforeSend()`.
+- `Connection.registerBeforeChunk(_:)`, the `register_before_chunk` of Plug: a callback that runs before each chunk of
+  a streamed or produced response body, with the connection as sent. A buffered body calls none.
+- `csrfToken(for:conn:config:)`, the `get_csrf_token_for` of Plug: a token for a form that posts to another host,
+  accepted only on that host. `CSRFConfig.allowHosts` lists other hosts whose tokens are accepted, a leading dot
+  allowing every host that ends with the entry.
+- `Connection.peerData`, the `get_peer_data` of Plug: the address and port of the socket's peer, which `rewriteOn`
+  leaves alone, unlike `remoteIP`. The Hummingbird adapter sets it.
+- Uploads on disk, the equivalent of `Plug.Upload`. `NexusHummingbirdAdapter(streamMultipartUpTo:)` hands
+  `multipart/form-data` bodies to the pipeline as a stream of at most that many bytes, and `bodyParser` writes each
+  file to disk as it arrives: `MultipartFile.path` says where. The files of a request are deleted when it is over.
+  A streamed body may have 1,000 parts and 1 MB of text fields; more is answered 413. Only the server's user can read
+  the files.
+  `bodyParser` also reads other streamed bodies, into memory within `maxBodySize`.
+- `StaticFilesConfig.onlyPaths` and `StaticFilesConfig.onlyPathPrefixes` limit the files served to some first path
+  segments, like the `only` and `only_matching` options of `Plug.Static`. Any other request passes through without a
+  look at the disk, which makes serving from `"/"` safe.
+
+### Changed
+
+- The Hummingbird adapter runs before-send callbacks with `runAllBeforeSend()` and answers 500 when an asynchronous
+  one throws. An adapter of your own should call `runAllBeforeSend()` in place of `runBeforeSend()`, which runs only
+  the synchronous callbacks.
+
+### Fixed
+
+- A multipart part whose `Content-Disposition` gives `filename` before `name` was stored under its file name: the
+  `name` parameter was read inside `filename`.
+- `staticFiles` percent-decodes the request path, as `Plug.Static` does: a file whose name has a space or a
+  non-ASCII character was not found. A segment that decodes to `..`, a slash, a backslash or a NUL byte is refused
+  with 403, and a malformed percent sequence with 400. A file whose name contains a literal `%` followed by two hex
+  digits is now reached through its encoded name.
+
+### Security
+
+- In `.clearSession` mode, a request refused by `csrfProtection` could still write the session by renewing or
+  dropping it: `renewSession()` and `configureSession(renew:)` or `configureSession(drop:)` undid the mode's ignore
+  flag. A forged login form could sign the victim in to the attacker's account, and a forged logout form could sign
+  them out. Nothing the refused request does to the session is written now.
+- `bodyParser` and `nestedParams` picked a parser when the `Content-Type` merely contained a supported type, in a
+  parameter for instance. `text/plain; x=application/json` was parsed as JSON, so a CORS-simple request, sent
+  without a preflight, reached JSON routes, and a strict `bodyParser` did not answer 415. Content types are now
+  compared on their media type alone, without parameters and case-insensitively. JSON also covers `+json` types
+  such as `application/vnd.api+json`, as in `Plug.Parsers.JSON`.
+- Without a `host`, `sslRedirect` copied the request's host into `Location` unchecked. A host that is not a host
+  name or an IP address, such as `good.example@evil.example`, is now answered 400. A cache in front of the
+  application may still store a redirect to a host taken from `X-Forwarded-Host`: pass `host` in production.
+- `requestId` kept any inbound ID of 20 to 200 bytes, so a client could put quotes and spaces in the logs that print
+  it. It now keeps only IDs made of ASCII letters, digits and `-_.:+/=`, and generates a new one for the others.
+- `basicAuth(username:password:)` compares SHA-256 digests, so response times no longer reveal the length of the
+  expected username or password.
+- A bracketed form key nested deeper than the limit was split in full before the limit was checked: a 4 MB key built
+  an array of millions of strings each time `nestedParams` was read. The key is now split and counted in one pass,
+  which stops at the limit.
+
 ## [3.2.0] - 2026-12-10
 
 ### Added
