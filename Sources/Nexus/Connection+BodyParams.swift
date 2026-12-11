@@ -20,6 +20,15 @@ extension Connection {
         self[UploadedFilesKey.self] ?? [:]
     }
 
+    /// The private data key under which a server adapter names the directory
+    /// for the files of this request's streamed multipart body.
+    ///
+    /// ``bodyParser(_:)`` writes uploads there, creating it when the first
+    /// file arrives; the adapter removes it once the request is over. Without
+    /// it, the plug uses a directory of its own and removes it before the
+    /// response is sent.
+    public static let uploadDirectoryKey = "nexus.uploads.directory"
+
     /// Returns the uploaded file for the given field name.
     ///
     /// Convenience for `uploadedFiles[name]`.

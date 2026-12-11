@@ -255,6 +255,91 @@ struct HummingbirdAdapterTests {
         }
     }
 
+    @Test func test_adapter_streamMultipart_writesUploadsToDiskAndDeletesThemAfterwards() async throws {
+        actor Paths {
+            var seen: [String] = []
+            func add(_ path: String?) { if let path { seen.append(path) } }
+        }
+        let paths = Paths()
+        let plug: Plug = { conn in
+            let conn = try await bodyParser(BodyParserConfig(maxBodySize: 100_000))(conn)
+            let file = try #require(conn.uploadedFile("doc"))
+            await paths.add(file.path)
+            return conn.respond(status: .ok, body: .string("\(file.filename) \(file.data.count)"))
+        }
+        // Larger than what the adapter buffers: only streaming gets it through.
+        let body = Data("--XyZ\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"big.bin\"\r\n\r\n".utf8)
+            + Data(count: 10_000) + Data("\r\n--XyZ--\r\n".utf8)
+        let app = Application(
+            responder: NexusHummingbirdAdapter(plug: plug, maxRequestBodySize: 1_024, streamMultipartUpTo: 100_000)
+        )
+
+        try await app.test(.router) { client in
+            let response = try await client.executeRequest(
+                uri: "/upload",
+                method: .post,
+                headers: [.contentType: "multipart/form-data; boundary=XyZ"],
+                body: ByteBuffer(bytes: body)
+            )
+            #expect(response.status == .ok)
+            #expect(String(buffer: response.body) == "big.bin 10000")
+        }
+
+        let seen = await paths.seen
+        #expect(seen.count == 1)
+        #expect(seen.allSatisfy { !FileManager.default.fileExists(atPath: $0) })
+    }
+
+    @Test func test_adapter_streamMultipart_deletesUploadsWhenTheHandlerThrows() async throws {
+        struct Failed: Error {}
+        actor Paths {
+            var seen: [String] = []
+            func add(_ path: String?) { if let path { seen.append(path) } }
+        }
+        let paths = Paths()
+        let plug: Plug = { conn in
+            let conn = try await bodyParser()(conn)
+            await paths.add(conn.uploadedFile("doc")?.path)
+            throw Failed()
+        }
+        let body = Data("--XyZ\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"a.txt\"\r\n\r\nA\r\n--XyZ--\r\n".utf8)
+        let app = Application(responder: NexusHummingbirdAdapter(plug: plug, streamMultipartUpTo: 10_000))
+
+        try await app.test(.router) { client in
+            let response = try await client.executeRequest(
+                uri: "/upload",
+                method: .post,
+                headers: [.contentType: "multipart/form-data; boundary=XyZ"],
+                body: ByteBuffer(bytes: body)
+            )
+            #expect(response.status == .internalServerError)
+        }
+
+        let seen = await paths.seen
+        #expect(seen.count == 1)
+        #expect(seen.allSatisfy { !FileManager.default.fileExists(atPath: $0) })
+    }
+
+    @Test func test_adapter_streamMultipart_longerThanTheLimit_is413() async throws {
+        let plug: Plug = { conn in
+            let conn = try await bodyParser()(conn)
+            return conn.respond(status: .ok, body: .string("read"))
+        }
+        let body = Data("--XyZ\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"big.bin\"\r\n\r\n".utf8)
+            + Data(count: 50_000) + Data("\r\n--XyZ--\r\n".utf8)
+        let app = Application(responder: NexusHummingbirdAdapter(plug: plug, streamMultipartUpTo: 10_000))
+
+        try await app.test(.router) { client in
+            let response = try await client.executeRequest(
+                uri: "/upload",
+                method: .post,
+                headers: [.contentType: "multipart/form-data; boundary=XyZ"],
+                body: ByteBuffer(bytes: body)
+            )
+            #expect(response.status == .contentTooLarge)
+        }
+    }
+
     @Test func test_adapter_failingAsyncBeforeSend_returns500() async throws {
         struct StoreDown: Error {}
         let plug: Plug = { conn in

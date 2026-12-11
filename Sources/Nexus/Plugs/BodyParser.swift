@@ -19,6 +19,11 @@ public struct BodyParserConfig: Sendable {
 
     /// Maximum body size in bytes before the parser rejects with 413.
     /// Defaults to `nil` (no additional limit beyond the adapter's).
+    ///
+    /// A buffered body is already in memory when this is checked: what
+    /// bounds memory is the adapter's limit, such as the `maxRequestBodySize`
+    /// of `NexusHummingbirdAdapter`. A streamed body is read only up to this
+    /// size.
     public var maxBodySize: Int?
 
     /// The content types that may go through unparsed. A request whose
@@ -121,15 +126,32 @@ public func bodyParser(_ config: BodyParserConfig = .init()) -> Plug {
         let mediaType = conn.requestMediaType
         let parser = config.parsers.first { $0.accepts(mediaType) }
 
-        // A content type nobody handles is refused before the body is read,
-        // unless the configuration lets it pass.
+        // A content type nobody handles is refused before the body is parsed,
+        // and before a streamed body is read, unless the configuration lets
+        // it pass. The adapter has already read a buffered body.
         if parser == nil, let lowered, let pass = config.pass, !isMediaType(lowered, listedIn: pass) {
             return conn.respond(status: .unsupportedMediaType, body: .string("Unsupported Media Type"))
         }
 
-        // Must have a buffered body
-        guard case .buffered(let data) = conn.requestBody else {
+        // A streamed body is read here, once: multipart to disk, the others
+        // into memory, where the connection keeps them for later readers.
+        var conn = conn
+        let data: Data
+        switch conn.requestBody {
+        case .empty:
             return conn
+        case .buffered(let buffered):
+            data = buffered
+        case .stream(let stream):
+            guard let parser else { return conn }
+            if parser == .multipart {
+                return try await parseStreamedMultipart(conn, stream, contentType: contentType, config: config)
+            }
+            guard let collected = try await collect(stream, limit: config.maxBodySize) else {
+                return conn.respond(status: .contentTooLarge, body: .string("Payload Too Large"))
+            }
+            data = collected
+            conn.requestBody = .buffered(collected)
         }
 
         // Check size limit
@@ -195,5 +217,57 @@ private func isMediaType(_ contentType: String, listedIn pass: [String]) -> Bool
     return pass.contains { entry in
         let entry = entry.lowercased()
         return entry == "*/*" || entry == mediaType || entry == type + "/*"
+    }
+}
+
+/// The whole stream, or `nil` once it passes `limit` bytes.
+private func collect(_ stream: AsyncThrowingStream<Data, any Error>, limit: Int?) async throws -> Data? {
+    var data = Data()
+    for try await chunk in stream {
+        data.append(chunk)
+        if let limit, data.count > limit { return nil }
+    }
+    return data
+}
+
+/// Parses a streamed multipart body, writing its files to the directory the
+/// adapter names, or to one of its own that is removed before the response
+/// is sent. A body that cannot be read is refused: it cannot be handed on.
+private func parseStreamedMultipart(
+    _ conn: Connection,
+    _ stream: AsyncThrowingStream<Data, any Error>,
+    contentType: String?,
+    config: BodyParserConfig
+) async throws -> Connection {
+    var conn = conn
+    conn.requestBody = .empty
+    guard let boundary = MultipartParser.extractBoundary(from: contentType ?? "") else {
+        return conn.respond(status: .badRequest, body: .string("Bad Request"))
+    }
+    let given = conn.privateData[Connection.uploadDirectoryKey] as? String
+    let directory = given ?? (NSTemporaryDirectory() as NSString).appendingPathComponent("nexus-uploads-\(UUID().uuidString)")
+    do {
+        let result = try await MultipartParser.parse(
+            stream: stream, boundary: boundary, directory: directory, maxBodySize: config.maxBodySize)
+        var parsed = conn
+            .assign(BodyParamsKey.self, value: result.fields)
+            .assign(UploadedFilesKey.self, value: result.files)
+        if given == nil, !result.files.isEmpty {
+            parsed = parsed.registerBeforeSend { (c: Connection) async throws -> Connection in
+                try? FileManager.default.removeItem(atPath: directory)
+                return c
+            }
+        }
+        return parsed
+    } catch {
+        try? FileManager.default.removeItem(atPath: directory)
+        switch error {
+        case MultipartParser.StreamError.tooLarge:
+            return conn.respond(status: .contentTooLarge, body: .string("Payload Too Large"))
+        case MultipartParser.StreamError.malformed:
+            return conn.respond(status: .badRequest, body: .string("Bad Request"))
+        default:
+            throw error
+        }
     }
 }

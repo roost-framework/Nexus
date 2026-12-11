@@ -44,6 +44,7 @@ public struct NexusHummingbirdAdapter: Sendable {
 
     private let plug: Plug
     private let maxRequestBodySize: Int
+    private let maxStreamedMultipartSize: Int?
 
     /// Creates an adapter that wraps the given plug pipeline.
     ///
@@ -51,10 +52,44 @@ public struct NexusHummingbirdAdapter: Sendable {
     ///   - plug: The root plug that handles every incoming request.
     ///   - maxRequestBodySize: Maximum number of bytes to buffer from the
     ///     request body. Defaults to 4 MB (4,194,304 bytes).
-    public init(plug: @escaping Plug, maxRequestBodySize: Int = 4_194_304) {
+    ///   - streamMultipartUpTo: When set, a `multipart/form-data` body is not
+    ///     buffered: it reaches the pipeline as a stream of at most this many
+    ///     bytes, and ``Nexus/bodyParser(_:)`` writes its files to disk as
+    ///     they arrive. Each request's files are deleted once it is over. A
+    ///     longer body is answered 413. Defaults to `nil`: buffered, within
+    ///     `maxRequestBodySize`.
+    public init(plug: @escaping Plug, maxRequestBodySize: Int = 4_194_304, streamMultipartUpTo: Int? = nil) {
         // A thrown NexusHTTPError is an intentional HTTP response (ADR-004).
         self.plug = rescueErrors(plug)
         self.maxRequestBodySize = maxRequestBodySize
+        self.maxStreamedMultipartSize = streamMultipartUpTo
+    }
+}
+
+extension NexusHummingbirdAdapter {
+    /// The request body as a Nexus stream, read as the pipeline asks for it.
+    /// Past `limit` bytes it throws a 413.
+    private static func stream(_ body: HummingbirdCore.RequestBody, limit: Int) -> AsyncThrowingStream<Data, any Error> {
+        let reader = BodyReader(body.makeAsyncIterator(), limit: limit)
+        return AsyncThrowingStream(unfolding: { try await reader.next() })
+    }
+}
+
+/// Only the stream's consumer calls `next`, one call at a time.
+private final class BodyReader: @unchecked Sendable {
+    private var base: HummingbirdCore.RequestBody.AsyncIterator
+    private var remaining: Int
+
+    init(_ base: HummingbirdCore.RequestBody.AsyncIterator, limit: Int) {
+        self.base = base
+        self.remaining = limit
+    }
+
+    func next() async throws -> Data? {
+        guard let buffer = try await base.next() else { return nil }
+        remaining -= buffer.readableBytes
+        guard remaining >= 0 else { throw NexusHTTPError(.contentTooLarge, message: "Payload Too Large") }
+        return Data(buffer.readableBytesView)
     }
 }
 
@@ -82,14 +117,27 @@ extension NexusHummingbirdAdapter: HTTPResponder {
         context: NexusRequestContext
     ) async throws -> Response {
         // 1. Convert Hummingbird Request → Nexus Connection
-        let buffer = try await request.body.collect(upTo: maxRequestBodySize)
-        let nexusRequestBody: Nexus.RequestBody = buffer.readableBytes > 0
-            ? .buffered(Data(buffer.readableBytesView))
-            : .empty
+        let nexusRequestBody: Nexus.RequestBody
+        var uploadDirectory: String?
+        if let limit = maxStreamedMultipartSize,
+            Connection(request: request.head).requestMediaType == "multipart/form-data"
+        {
+            nexusRequestBody = .stream(Self.stream(request.body, limit: limit))
+            uploadDirectory = (NSTemporaryDirectory() as NSString)
+                .appendingPathComponent("nexus-uploads-\(UUID().uuidString)")
+        } else {
+            let buffer = try await request.body.collect(upTo: maxRequestBodySize)
+            nexusRequestBody = buffer.readableBytes > 0 ? .buffered(Data(buffer.readableBytesView)) : .empty
+        }
+        // Uploads end with the request, however it ends.
+        defer { if let uploadDirectory { try? FileManager.default.removeItem(atPath: uploadDirectory) } }
         var connection = Connection(
             request: request.head,
             requestBody: nexusRequestBody
         )
+        if let uploadDirectory {
+            connection = connection.putPrivate(Connection.uploadDirectoryKey, value: uploadDirectory)
+        }
 
         // 1b. Populate remote IP from the NIO channel
         if let ip = context.remoteAddress?.ipAddress {

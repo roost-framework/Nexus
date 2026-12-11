@@ -162,7 +162,7 @@ enum MultipartParser {
     }
 
     /// Parses part headers into a lowercase-keyed dictionary.
-    private static func parsePartHeaders(_ headerString: String) -> [String: String] {
+    static func parsePartHeaders(_ headerString: String) -> [String: String] {
         var headers: [String: String] = [:]
         let headerLines = headerString
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -183,7 +183,7 @@ enum MultipartParser {
     /// Extracts a named parameter from a header value.
     ///
     /// Handles both quoted (`name="value"`) and unquoted (`name=value`) forms.
-    private static func extractParam(from header: String, param: String) -> String? {
+    static func extractParam(from header: String, param: String) -> String? {
         let search = "\(param)="
         guard let range = header.range(of: search, options: .caseInsensitive) else {
             return nil
