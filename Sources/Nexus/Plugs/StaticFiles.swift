@@ -21,6 +21,20 @@ public struct StaticFilesConfig: Sendable {
     /// They pass through to downstream plugs.
     public var except: Set<String>?
 
+    /// When set, only requests whose first path segment after ``at`` is one
+    /// of these are served, like the `only` option of `Plug.Static`. Any
+    /// other request passes through untouched, without a look at the disk.
+    /// Segments are compared as they appear in the URL, percent-encoded.
+    ///
+    /// Use it when serving from `"/"`, so that only the listed directories
+    /// and files are ever looked up: `["assets", "images", "robots.txt"]`.
+    public var onlyPaths: Set<String>?
+
+    /// When set, requests whose first path segment after ``at`` starts with
+    /// one of these are served as well, like the `only_matching` option of
+    /// `Plug.Static`: `["favicon"]` serves `favicon-3f2a1c.ico`.
+    public var onlyPathPrefixes: [String]?
+
     /// The number of bytes per stream chunk, forwarded to
     /// ``Connection/sendFile(path:contentType:offset:length:chunkSize:)``.
     public var chunkSize: Int
@@ -55,6 +69,9 @@ public struct StaticFilesConfig: Sendable {
     ///     absolute path immediately.
     ///   - only: An optional allowlist of file extensions. Defaults to `nil`.
     ///   - except: An optional denylist of file extensions. Defaults to `nil`.
+    ///   - onlyPaths: The first path segments served, if not all. Defaults to `nil`.
+    ///   - onlyPathPrefixes: Prefixes of first path segments served as well.
+    ///     Defaults to `nil`.
     ///   - chunkSize: Bytes per stream chunk. Defaults to 65 536.
     ///   - gzip: Serve precompressed `.gz` files. Defaults to `false`.
     ///   - brotli: Serve precompressed `.br` files. Defaults to `false`.
@@ -68,6 +85,8 @@ public struct StaticFilesConfig: Sendable {
         from: String,
         only: Set<String>? = nil,
         except: Set<String>? = nil,
+        onlyPaths: Set<String>? = nil,
+        onlyPathPrefixes: [String]? = nil,
         chunkSize: Int = 65_536,
         gzip: Bool = false,
         brotli: Bool = false,
@@ -82,6 +101,8 @@ public struct StaticFilesConfig: Sendable {
         self.from = url.path
         self.only = only
         self.except = except
+        self.onlyPaths = onlyPaths
+        self.onlyPathPrefixes = onlyPathPrefixes
         self.chunkSize = chunkSize
         self.gzip = gzip
         self.brotli = brotli
@@ -141,29 +162,35 @@ public func staticFiles(_ config: StaticFilesConfig) -> Plug {
             return conn
         }
 
-        // Path traversal protection
-        let segments = relativePath.split(separator: "/", omittingEmptySubsequences: true)
-        for segment in segments {
-            if segment == ".." {
-                var copy = conn
-                copy.response.status = .forbidden
-                copy.responseBody = .string("Forbidden")
-                copy.isHalted = true
-                return copy
-            }
+        // Path filters: anything else is not ours to look up.
+        if config.onlyPaths != nil || config.onlyPathPrefixes != nil {
+            let first = relativePath.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+            let listed = config.onlyPaths?.contains(first) ?? false
+            let prefixed = config.onlyPathPrefixes?.contains { first.hasPrefix($0) } ?? false
+            guard listed || prefixed else { return conn }
         }
 
-        // Null byte protection
-        if relativePath.contains("\0") {
+        // Decode each segment, as Plug.Static does. A segment that is `..` or
+        // decodes to a separator or a NUL byte could reach another file.
+        func refuse(_ status: HTTPResponse.Status) -> Connection {
             var copy = conn
-            copy.response.status = .forbidden
-            copy.responseBody = .string("Forbidden")
+            copy.response.status = status
+            copy.responseBody = .string(status.reasonPhrase)
             copy.isHalted = true
             return copy
         }
+        var segments: [String] = []
+        for raw in relativePath.split(separator: "/", omittingEmptySubsequences: true) {
+            guard let segment = raw.removingPercentEncoding else { return refuse(.badRequest) }
+            guard segment != "..", !segment.contains(where: { "/\\\0".contains($0) }) else {
+                return refuse(.forbidden)
+            }
+            segments.append(segment)
+        }
+        let decodedPath = segments.joined(separator: "/")
 
         // Extension filtering
-        let ext = (relativePath as NSString).pathExtension.lowercased()
+        let ext = (decodedPath as NSString).pathExtension.lowercased()
         if let only = config.only, !only.contains(ext) {
             var copy = conn
             copy.response.status = .notFound
@@ -179,7 +206,7 @@ public func staticFiles(_ config: StaticFilesConfig) -> Plug {
 
         // Resolve the full filesystem path
         let fileURL = URL(fileURLWithPath: config.from)
-            .appendingPathComponent(relativePath)
+            .appendingPathComponent(decodedPath)
             .standardized
         let filePath = fileURL.path
 

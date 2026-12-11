@@ -463,4 +463,93 @@ struct StaticFilesTests {
         let missing = try await plug(buildConn(path: "/static/missing.css"))
         #expect(missing.response.headerFields[.accessControlAllowOrigin] == nil)
     }
+
+    // MARK: - Path filters
+
+    /// Whether the plug let the connection through without touching it.
+    private func untouched(_ conn: Connection) -> Bool {
+        guard case .empty = conn.responseBody else { return false }
+        return !conn.isHalted && conn.response.status == .ok && conn.response.headerFields.isEmpty
+    }
+
+    @Test func test_staticFiles_onlyPaths_servesTheListedFirstSegmentsOnly() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/", from: dir, onlyPaths: ["images", "app.js"]))
+
+        #expect(try await plug(buildConn(path: "/images/logo.png")).response.status == .ok)
+        #expect(try await sentBody(try await plug(buildConn(path: "/app.js"))) == Data("console.log('hi')".utf8))
+        #expect(untouched(try await plug(buildConn(path: "/style.css"))))
+        #expect(untouched(try await plug(buildConn(path: "/users/42"))))
+        #expect(untouched(try await plug(buildConn(path: "/app.js.map"))))
+    }
+
+    @Test func test_staticFiles_onlyPathPrefixes_servesFirstSegmentsStartingWithThem() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        try Data("ICO".utf8).write(to: URL(fileURLWithPath: dir + "/favicon-3f2a1c.ico"))
+
+        let plug = staticFiles(StaticFilesConfig(at: "/", from: dir, onlyPaths: ["images"], onlyPathPrefixes: ["favicon"]))
+
+        #expect(try await sentBody(try await plug(buildConn(path: "/favicon-3f2a1c.ico"))) == Data("ICO".utf8))
+        #expect(try await plug(buildConn(path: "/images/logo.png")).response.status == .ok)
+        #expect(untouched(try await plug(buildConn(path: "/app.js"))))
+    }
+
+    @Test func test_staticFiles_onlyPaths_doesNotLetARequestReachTheFilesystem() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let plug = staticFiles(StaticFilesConfig(at: "/", from: dir, onlyPaths: ["images"]))
+
+        #expect(untouched(try await plug(buildConn(path: "/../etc/passwd"))))
+        #expect(untouched(try await plug(buildConn(path: "/missing.css"))))
+    }
+
+    // MARK: - Percent-encoded paths
+
+    @Test func test_staticFiles_percentEncodedPath_servesTheDecodedFile() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        try Data("SPACE".utf8).write(to: URL(fileURLWithPath: dir + "/hello world.txt"))
+        try Data("ACCENT".utf8).write(to: URL(fileURLWithPath: dir + "/café.txt"))
+
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+
+        #expect(try await sentBody(try await plug(buildConn(path: "/static/hello%20world.txt"))) == Data("SPACE".utf8))
+        #expect(try await sentBody(try await plug(buildConn(path: "/static/caf%C3%A9.txt"))) == Data("ACCENT".utf8))
+    }
+
+    @Test(arguments: ["/static/%2e%2e/secret.txt", "/static/%2E%2E/secret.txt", "/static/images%2F..%2F..%2Fsecret.txt",
+                      "/static/images%5Clogo.png", "/static/style.css%00.png"])
+    func test_staticFiles_encodedTraversalOrSeparator_isForbidden(path: String) async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let result = try await staticFiles(StaticFilesConfig(at: "/static", from: dir))(buildConn(path: path))
+
+        #expect(result.response.status == .forbidden)
+        #expect(result.isHalted)
+    }
+
+    @Test func test_staticFiles_malformedPercentEncoding_isABadRequest() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+
+        let result = try await staticFiles(StaticFilesConfig(at: "/static", from: dir))(buildConn(path: "/static/a%zz.css"))
+
+        #expect(result.response.status == .badRequest)
+        #expect(result.isHalted)
+    }
+
+    @Test func test_staticFiles_encodedHiddenFile_isNotServed() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        try Data("SECRET=1".utf8).write(to: URL(fileURLWithPath: dir + "/.env"))
+
+        let result = try await staticFiles(StaticFilesConfig(at: "/static", from: dir))(buildConn(path: "/static/%2Eenv"))
+
+        #expect(result.response.status == .notFound)
+    }
 }
