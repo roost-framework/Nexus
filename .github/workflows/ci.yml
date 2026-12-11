@@ -51,7 +51,8 @@ jobs:
         run: apt-get update && apt-get install -y zlib1g-dev
 
       - name: Run tests
-        run: swift test
+        # Line-buffered, so that a hung run's log ends where the run stopped.
+        run: stdbuf -oL -eL swift test
 
   coverage-check:
     name: Coverage Check

@@ -81,7 +81,8 @@ jobs:
 
       - name: Generate coverage data
         run: |
-          swift test --enable-code-coverage
+          # Line-buffered, so that a hung run's log ends where the run stopped.
+          stdbuf -oL -eL swift test --enable-code-coverage
 
       - name: Export coverage
         run: |
