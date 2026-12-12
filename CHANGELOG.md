@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A scoped `forward` strips its entire mount path before dispatching to the child router.
+- Static files honor strong `If-Range` validators and the client's quality preferences for precompressed assets.
+- `respondTo(html:json:)` includes `Vary: Accept` in the selected response.
+- Both SSE formatting APIs preserve data lines separated by LF, CRLF or CR.
+- `TestConnection.recycle` carries cookies across responses until they expire or are deleted.
+
 ## [3.5.0] - 2026-12-12
 
 ### Fixed
