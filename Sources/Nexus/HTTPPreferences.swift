@@ -38,6 +38,17 @@ struct HTTPPreference {
         }
     }
 
+    /// Ranks encodings by client quality, preserving the server's order on ties.
+    static func preferredEncodings<T>(_ header: String, from supported: [T], name: (T) -> String) -> [T] {
+        let preferences = parse(header)
+        let wildcard = preferences.first { $0.value == "*" }?.quality ?? 0
+        let identity = preferences.first { $0.value == "identity" }?.quality ?? 0
+        return supported.compactMap { encoding -> (encoding: T, quality: Double)? in
+            let quality = preferences.first { $0.value == name(encoding) }?.quality ?? wildcard
+            return quality > 0 && quality >= identity ? (encoding, quality) : nil
+        }.sorted { $0.quality > $1.quality }.map(\.encoding)
+    }
+
     static func split(_ value: String, on separator: Character) -> [String] {
         var result: [String] = []
         var current = ""

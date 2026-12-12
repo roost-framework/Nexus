@@ -80,6 +80,7 @@ struct PrefersHTMLTests {
             json: { try conn.json(value: ["msg": "hello"]) }
         )
         #expect(result.response.headerFields[.contentType] == "text/html; charset=utf-8")
+        #expect(result.response.headerFields[.vary] == "Accept")
     }
 
     @Test("respondTo returns HTML for */*")
@@ -90,16 +91,18 @@ struct PrefersHTMLTests {
             json: { try conn.json(value: ["msg": "hi"]) }
         )
         #expect(result.response.headerFields[.contentType] == "text/html; charset=utf-8")
+        #expect(result.response.headerFields[.vary] == "Accept")
     }
 
     @Test("respondTo returns JSON for application/json")
     func test_respondTo_json_returnsJSON() throws {
-        let conn = makeConn(accept: "application/json")
+        let conn = makeConn(accept: "application/json").varying(on: "Origin")
         let result = try conn.respondTo(
             html: { conn.html("<p>hi</p>") },
             json: { try conn.json(value: ["msg": "hi"]) }
         )
         #expect(result.response.headerFields[.contentType] == "application/json")
+        #expect(result.response.headerFields[.vary] == "Origin, Accept")
     }
 
     // MARK: - Edge Cases

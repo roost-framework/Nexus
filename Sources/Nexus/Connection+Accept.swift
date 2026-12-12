@@ -47,6 +47,6 @@ extension Connection {
         html: () throws -> Connection,
         json: () throws -> Connection
     ) throws -> Connection {
-        prefersHTML ? try html() : try json()
+        try (prefersHTML ? html() : json()).varying(on: "Accept")
     }
 }

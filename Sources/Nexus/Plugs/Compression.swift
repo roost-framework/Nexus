@@ -78,15 +78,7 @@ extension Compression: ModulePlug {
             guard conn.request.method != .head,
                 let accept = conn.request.headerFields[.acceptEncoding]
             else { return varied }
-            let preferences = HTTPPreference.parse(accept)
-            let wildcard = preferences.first { $0.value == "*" }?.quality ?? 0
-            let identity = preferences.first { $0.value == "identity" }?.quality
-            let candidates = algorithms.enumerated().compactMap { index, algorithm -> (Int, Algorithm, Double)? in
-                let quality = preferences.first { $0.value == algorithm.rawValue }?.quality ?? wildcard
-                guard quality > 0, quality >= (identity ?? 0) else { return nil }
-                return (index, algorithm, quality)
-            }.sorted { $0.2 == $1.2 ? $0.0 < $1.0 : $0.2 > $1.2 }
-            for (_, algorithm, _) in candidates {
+            for algorithm in HTTPPreference.preferredEncodings(accept, from: algorithms, name: \.rawValue) {
                 guard let compressed = compress(data, using: algorithm) else { continue }
                 var result = varied
                 result.responseBody = .buffered(compressed)

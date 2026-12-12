@@ -344,6 +344,29 @@ struct StaticFilesTests {
         #expect(String(decoding: try await sentBody(result), as: UTF8.self) == body)
     }
 
+    @Test func ifRangeRequiresTheCurrentStrongETag() async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir))
+        let path = "/static/app.js"
+        let old = try await plug(buildConn(path: path))
+        let oldTag = try #require(old.response.headerFields[.eTag])
+        let content = Data("updated asset".utf8)
+        try content.write(to: URL(fileURLWithPath: dir + "/app.js"))
+        let current = try await plug(buildConn(path: path))
+        let tag = try #require(current.response.headerFields[.eTag])
+
+        for stale in [oldTag, "W/" + tag, "Sat, 12 Dec 2026 10:00:00 GMT"] {
+            let response = try await plug(buildConn(path: path, headers: [.range: "bytes=-5", .ifRange: stale]))
+            #expect(response.response.status == .ok)
+            #expect(response.response.headerFields[.contentRange] == nil)
+            #expect(try await sentBody(response) == content)
+        }
+        let resumed = try await plug(buildConn(path: path, headers: [.range: "bytes=-5", .ifRange: tag]))
+        #expect(resumed.response.status == .partialContent)
+        #expect(try await sentBody(resumed) == Data("asset".utf8))
+    }
+
     @Test func test_staticFiles_rangePastTheEnd_returns416() async throws {
         let dir = try makeTempDir()
         defer { cleanup(dir) }
@@ -399,6 +422,22 @@ struct StaticFilesTests {
 
         #expect(result.response.headerFields[.contentEncoding] == "br")
         #expect(try await sentBody(result) == Data("BR".utf8))
+    }
+
+    @Test(arguments: [
+        ("gzip;q=0, identity;q=1", nil), ("*;q=1, gzip;q=0, br;q=0", nil),
+        ("xgzip, bri", nil), ("br;q=0.5, identity;q=0.8", nil),
+        ("BR;q=0.3, gzip;q=0.8", "gzip"), ("*;q=0.5, br;q=0", "gzip"),
+    ] as [(String, String?)])
+    func precompressedFilesHonorEncodingPreferences(header: String, expected: String?) async throws {
+        let dir = try makeTempDir()
+        defer { cleanup(dir) }
+        try Data("GZ".utf8).write(to: URL(fileURLWithPath: dir + "/app.js.gz"))
+        try Data("BR".utf8).write(to: URL(fileURLWithPath: dir + "/app.js.br"))
+        let plug = staticFiles(StaticFilesConfig(at: "/static", from: dir, gzip: true, brotli: true))
+        let result = try await plug(buildConn(path: "/static/app.js", headers: [.acceptEncoding: header]))
+        #expect(result.response.headerFields[.contentEncoding] == expected)
+        #expect(try await sentBody(result) == Data((expected == "gzip" ? "GZ" : "console.log('hi')").utf8))
     }
 
     @Test func test_staticFiles_gzipWithoutCompressedFile_servesThePlainFile() async throws {

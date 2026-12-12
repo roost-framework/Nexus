@@ -44,7 +44,7 @@ public struct StaticFilesConfig: Sendable {
     public var gzip: Bool
 
     /// Whether to serve `<file>.br` in place of a file when it exists and
-    /// the client accepts `br`. Preferred over ``gzip`` when both apply.
+    /// the client accepts `br`. Preferred over ``gzip`` at equal client quality.
     public var brotli: Bool
 
     /// The `Cache-Control` sent with a file that carries an `ETag`: the
@@ -239,17 +239,17 @@ public func staticFiles(_ config: StaticFilesConfig) -> Plug {
         }
 
         var served = conn
-        let range = conn.request.headerFields[.range]
+        var range = conn.request.headerFields[.range]
 
         // A precompressed sibling replaces the file for a client that accepts
         // its encoding. Byte ranges address the file itself, so they skip it.
         let encodings = (config.brotli ? [("br", ".br")] : []) + (config.gzip ? [("gzip", ".gz")] : [])
         var servedPath = filePath
         if !encodings.isEmpty {
-            served.response.headerFields.append(HTTPField(name: .vary, value: "Accept-Encoding"))
+            served = served.varying(on: "Accept-Encoding")
         }
         if range == nil, let accepted = conn.request.headerFields[.acceptEncoding] {
-            for (encoding, suffix) in encodings where accepted.contains(encoding) || accepted.contains("*") {
+            for (encoding, suffix) in HTTPPreference.preferredEncodings(accepted, from: encodings, name: { $0.0 }) {
                 var isCompressedDirectory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: filePath + suffix, isDirectory: &isCompressedDirectory),
                     !isCompressedDirectory.boolValue
@@ -282,6 +282,13 @@ public func staticFiles(_ config: StaticFilesConfig) -> Plug {
         served.response.headerFields[.acceptRanges] = "bytes"
         for field in config.headers {
             served.response.headerFields[field.name] = field.value
+        }
+
+        // This plug supplies an ETag as its strong validator. A date or weak tag cannot resume a download.
+        if let validator = conn.request.headerFields[.ifRange],
+            !validator.hasPrefix("\"") || validator != served.response.headerFields[.eTag]
+        {
+            range = nil
         }
 
         var status = HTTPResponse.Status.ok
