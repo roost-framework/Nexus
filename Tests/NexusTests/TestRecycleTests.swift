@@ -40,6 +40,41 @@ struct TestRecycleTests {
         #expect(recycled.reqCookies["delete"] == nil)
     }
 
+    @Test("Cookies survive ordinary responses until replaced, deleted, or expired")
+    func preservesCookiesBetweenResponses() {
+        let first = TestConnection.build().putRespCookie(Cookie(name: "theme", value: "dark"))
+        let second = TestConnection.recycle(first)
+        let third = TestConnection.recycle(second)
+        #expect(third.reqCookies == ["theme": "dark"])
+        let replaced = TestConnection.recycle(third.putRespCookie(Cookie(name: "theme", value: "light")))
+        #expect(replaced.reqCookies == ["theme": "light"])
+        #expect(TestConnection.recycle(replaced.deleteRespCookie("theme")).reqCookies.isEmpty)
+        let expired = Cookie(name: "theme", value: "old", expires: "Thu, 01 Jan 1970 00:00:00 GMT")
+        #expect(TestConnection.recycle(replaced.putRespCookie(expired)).reqCookies.isEmpty)
+        #expect(TestConnection.recycle(second).reqCookies == ["theme": "dark"])
+    }
+
+    @Test("A positive Max-Age outlives a stale Expires date and expires without another Set-Cookie")
+    func respectsStoredMaxAge() async throws {
+        let start = appendSetCookie(makeResponseConn(), "login=yes; Max-Age=2; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+        let next = TestConnection.recycle(start)
+        #expect(next.reqCookies == ["login": "yes"])
+        try await Task.sleep(for: .milliseconds(2100))
+        #expect(TestConnection.recycle(next).reqCookies.isEmpty)
+    }
+
+    @Test("Stored cookies keep their path, host and HTTPS constraints across requests")
+    func respectsStoredCookieScope() {
+        let start = TestConnection.build(path: "/admin/login").putRespCookie(Cookie(name: "session", value: "one", secure: true))
+        let admin = TestConnection.recycle(start, path: "/admin/home")
+        #expect(admin.reqCookies == ["session": "one"])
+        let outside = TestConnection.recycle(admin, path: "/administrator")
+        #expect(outside.reqCookies.isEmpty)
+        #expect(TestConnection.recycle(outside, path: "/admin").reqCookies == ["session": "one"])
+        #expect(TestConnection.recycle(admin, path: "/admin", authority: "elsewhere.example").reqCookies.isEmpty)
+        #expect(TestConnection.recycle(admin, path: "/admin", scheme: "http").reqCookies.isEmpty)
+    }
+
     // MARK: - Request Parameters
 
     @Test("Recycled connection has correct method, path, and body")
