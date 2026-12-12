@@ -11,15 +11,56 @@ enum MultipartParser {
     /// - Returns: Parsed multipart parameters.
     /// - Throws: ``NexusHTTPError`` with `.badRequest` for malformed bodies.
     static func parse(data: Data, boundary: String) throws -> MultipartParams {
+        var fields: [String: String] = [:]
+        var files: [String: MultipartFile] = [:]
+        forEachPart(of: data, boundary: boundary) { part in
+            if let filename = part.filename {
+                files[part.name] = MultipartFile(
+                    filename: filename,
+                    contentType: part.contentType?.trimmingCharacters(in: .whitespaces),
+                    data: Data(part.body)
+                )
+            } else if let value = String(data: part.body, encoding: .utf8) {
+                fields[part.name] = value
+            }
+        }
+        return MultipartParams(fields: fields, files: files)
+    }
+
+    /// The text fields of a multipart/form-data body, as ``parse(data:boundary:)``
+    /// reads them. File parts are skipped without copying their content.
+    ///
+    /// - Parameters:
+    ///   - data: The raw request body data.
+    ///   - boundary: The boundary string from the Content-Type header.
+    /// - Returns: The text fields, the last value winning for a repeated name.
+    static func fields(data: Data, boundary: String) -> [String: String] {
+        var fields: [String: String] = [:]
+        forEachPart(of: data, boundary: boundary) { part in
+            if part.filename == nil, let value = String(data: part.body, encoding: .utf8) {
+                fields[part.name] = value
+            }
+        }
+        return fields
+    }
+
+    /// A named part of a buffered body. `body` is a slice of that body.
+    private struct Part {
+        let name: String
+        let filename: String?
+        let contentType: String?
+        let body: Data
+    }
+
+    /// Calls `visit` with each part that has a `Content-Disposition` naming
+    /// it, in order.
+    private static func forEachPart(of data: Data, boundary: String, _ visit: (Part) -> Void) {
         let delimiter = Data("--\(boundary)".utf8)
         let closeDelimiter = Data("--\(boundary)--".utf8)
         let crlf = Data([0x0D, 0x0A])
         let doubleCRLF = Data([0x0D, 0x0A, 0x0D, 0x0A])
         let lf = Data([0x0A])
         let doubleLF = Data([0x0A, 0x0A])
-
-        var fields: [String: String] = [:]
-        var files: [String: MultipartFile] = [:]
 
         // Split body into parts at boundary markers
         let parts = splitParts(data: data, delimiter: delimiter, closeDelimiter: closeDelimiter)
@@ -65,25 +106,14 @@ enum MultipartParser {
                 continue
             }
 
-            let filename = extractParam(from: disposition, param: "filename")
-            let contentType = headers["content-type"]
-
-            if let filename {
-                // File part
-                files[name] = MultipartFile(
-                    filename: filename,
-                    contentType: contentType?.trimmingCharacters(in: .whitespaces),
-                    data: Data(bodyData)
-                )
-            } else {
-                // Text field
-                if let value = String(data: bodyData, encoding: .utf8) {
-                    fields[name] = value
-                }
-            }
+            visit(
+                Part(
+                    name: name,
+                    filename: extractParam(from: disposition, param: "filename"),
+                    contentType: headers["content-type"],
+                    body: bodyData
+                ))
         }
-
-        return MultipartParams(fields: fields, files: files)
     }
 
     /// Extracts the boundary string from a Content-Type header value.
@@ -108,7 +138,8 @@ enum MultipartParser {
 
     // MARK: - Private
 
-    /// Splits the body data at boundary markers, returning the content of each part.
+    /// Splits the body data at boundary markers, returning the content of each
+    /// part as a slice of `data`, without copying it.
     private static func splitParts(
         data: Data,
         delimiter: Data,
@@ -131,7 +162,7 @@ enum MultipartParser {
             if let nextRange = data.range(of: delimiter, in: searchStart..<data.endIndex) {
                 let partData = data[searchStart..<nextRange.lowerBound]
                 if !partData.isEmpty {
-                    parts.append(Data(partData))
+                    parts.append(partData)
                 }
 
                 // Check if this is the close delimiter
