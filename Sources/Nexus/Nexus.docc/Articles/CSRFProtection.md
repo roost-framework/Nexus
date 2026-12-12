@@ -32,7 +32,8 @@ session (generating one if needed) and passes through.
 
 The plug looks for the submitted token in two places:
 
-1. **Form parameter** — `_csrf_token` in the request body (for HTML forms)
+1. **Form parameter** — `_csrf_token` in the request body (for HTML forms),
+   URL-encoded or `multipart/form-data`, read from ``Connection/formParams``
 2. **HTTP header** — `x-csrf-token` (for JavaScript/API clients)
 
 If the submitted token matches the session token, the request passes through.

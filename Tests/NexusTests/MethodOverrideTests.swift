@@ -110,6 +110,34 @@ struct MethodOverrideTests {
         #expect(result.request.method == .delete)
     }
 
+    // MARK: - Multipart Forms
+
+    @Test("POST multipart form with _method=PATCH becomes PATCH")
+    func test_post_multipartMethodPatch_becomesPatch() async throws {
+        let conn = postWithMultipart(
+            [("_method", "PATCH"), ("title", "Report")],
+            files: [("attachment", "report.pdf", Data("%PDF".utf8))]
+        )
+        let result = try await plug(conn)
+        #expect(result.request.method == .patch)
+    }
+
+    @Test("POST multipart form with _method=PATCH becomes PATCH after bodyParser")
+    func test_post_multipartMethodPatchAfterBodyParser_becomesPatch() async throws {
+        let app = pipeline([bodyParser(), methodOverride()])
+        let conn = postWithMultipart([("_method", "PATCH")], files: [("attachment", "a.txt", Data("a".utf8))])
+        let result = try await app(conn)
+        #expect(result.request.method == .patch)
+        #expect(result.uploadedFile("attachment")?.filename == "a.txt")
+    }
+
+    @Test("A multipart file part named _method does not override")
+    func test_post_multipartFilePartNamedMethod_staysPost() async throws {
+        let conn = postWithMultipart([], files: [("_method", "method.txt", Data("DELETE".utf8))])
+        let result = try await plug(conn)
+        #expect(result.request.method == .post)
+    }
+
     // MARK: - Pipeline Composition
 
     @Test("Works in a pipeline with other plugs")
@@ -131,4 +159,14 @@ private func postWithForm(_ form: String) -> Connection {
     var request = HTTPRequest(method: .post, scheme: "https", authority: "example.com", path: "/")
     request.headerFields[.contentType] = "application/x-www-form-urlencoded"
     return Connection(request: request, requestBody: .buffered(Data(form.utf8)))
+}
+
+private func postWithMultipart(
+    _ fields: [(name: String, value: String)],
+    files: [(name: String, filename: String, data: Data)] = []
+) -> Connection {
+    let form = multipartForm(fields, files: files)
+    var request = HTTPRequest(method: .post, scheme: "https", authority: "example.com", path: "/")
+    request.headerFields[.contentType] = form.contentType
+    return Connection(request: request, requestBody: .buffered(form.body))
 }

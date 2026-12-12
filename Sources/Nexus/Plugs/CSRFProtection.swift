@@ -8,8 +8,8 @@ public struct CSRFConfig: Sendable {
     /// Defaults to `"_csrf_token"`.
     public var sessionKey: String
 
-    /// The form parameter name checked for the CSRF token.
-    /// Defaults to `"_csrf_token"`.
+    /// The form parameter name checked for the CSRF token, in a URL-encoded
+    /// or multipart body. Defaults to `"_csrf_token"`.
     public var formParam: String
 
     /// The HTTP header name checked as a fallback for the CSRF token.
@@ -69,6 +69,11 @@ public struct CSRFConfig: Sendable {
 /// Stores a random token in the session and validates it on
 /// state-changing requests (POST, PUT, PATCH, DELETE). The token is
 /// accepted from either a form parameter or an HTTP header.
+///
+/// The form parameter is read from ``Connection/formParams``: a URL-encoded
+/// form and a multipart one, such as a form with a file input, both work
+/// without ``bodyParser(_:)``. When the adapter streams multipart bodies, put
+/// ``bodyParser(_:)`` first: a streamed body is not read here.
 ///
 /// Safe methods (GET, HEAD, OPTIONS) skip validation but ensure a
 /// token exists in the session for later use.

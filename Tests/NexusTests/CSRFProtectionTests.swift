@@ -180,6 +180,63 @@ struct CSRFProtectionTests {
         #expect(result.isHalted == false)
     }
 
+    // MARK: - Multipart Forms
+
+    /// A POST of a multipart form, with a file, from a session whose token is `stored`.
+    private func multipartPost(
+        stored: String,
+        fields: [(name: String, value: String)]
+    ) -> Connection {
+        let form = multipartForm(fields, files: [("avatar", "avatar.png", Data([0x89, 0x50, 0x4E, 0x47]))])
+        var conn = connWithCSRFToken(stored, method: .post)
+        conn.request.headerFields[.contentType] = form.contentType
+        conn.requestBody = .buffered(form.body)
+        return conn
+    }
+
+    @Test func test_csrf_POST_validTokenInMultipartForm_passesThrough() async throws {
+        let conn = multipartPost(stored: "valid-csrf-token", fields: [("_csrf_token", "valid-csrf-token")])
+        let result = try await runPipeline(conn)
+
+        #expect(result.isHalted == false)
+    }
+
+    @Test func test_csrf_POST_maskedTokenInMultipartForm_passesThrough() async throws {
+        let afterSession = try await sessionPlug(sessionConfig())(buildConn())
+        let (masked, updated) = csrfToken(conn: afterSession)
+        let stored = try #require(updated.getSession("_csrf_token"))
+
+        let conn = multipartPost(stored: stored, fields: [("name", "Ada"), ("_csrf_token", masked)])
+        let result = try await runPipeline(conn)
+
+        #expect(result.isHalted == false)
+    }
+
+    @Test func test_csrf_POST_wrongTokenInMultipartForm_returns403() async throws {
+        let conn = multipartPost(stored: "valid-csrf-token", fields: [("_csrf_token", "wrong-token")])
+        let result = try await runPipeline(conn)
+
+        #expect(result.response.status == .forbidden)
+        #expect(result.isHalted == true)
+    }
+
+    @Test func test_csrf_POST_multipartFormWithoutToken_returns403() async throws {
+        let conn = multipartPost(stored: "valid-csrf-token", fields: [("name", "Ada")])
+        let result = try await runPipeline(conn)
+
+        #expect(result.response.status == .forbidden)
+        #expect(result.isHalted == true)
+    }
+
+    @Test func test_csrf_POST_validTokenInMultipartFormAfterBodyParser_passesThrough() async throws {
+        let conn = multipartPost(stored: "valid-csrf-token", fields: [("_csrf_token", "valid-csrf-token")])
+        let app = pipeline([sessionPlug(sessionConfig()), bodyParser(), csrfProtection()])
+        let result = try await app(conn)
+
+        #expect(result.isHalted == false)
+        #expect(result.uploadedFile("avatar")?.filename == "avatar.png")
+    }
+
     // MARK: - Token Generation
 
     @Test func test_csrf_GET_generatesTokenIfMissing() async throws {

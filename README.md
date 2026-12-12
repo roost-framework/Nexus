@@ -624,7 +624,10 @@ GET("/search") { conn in
 
 #### Form Parameters
 
-Parsed from `application/x-www-form-urlencoded` request bodies. `+` is decoded as space:
+Parsed from `application/x-www-form-urlencoded` request bodies, where `+` is decoded as space, and from the text fields
+of `multipart/form-data` bodies, so `methodOverride()` and `csrfProtection()` also read a form with a file input. Once
+`bodyParser()` has run, a multipart body is not parsed again. A streamed body is not read: when the adapter streams
+multipart bodies, put `bodyParser()` before those plugs.
 
 ```swift
 POST("/login") { conn in

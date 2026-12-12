@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `csrfProtection` and `methodOverride` read `_csrf_token` and `_method` from a `multipart/form-data` form, such as one
+  with a file input, with or without `bodyParser` before them. Such a form was answered 403, and its `_method` was
+  ignored. Both read `formParams`, which now returns the text fields of a multipart body, as `Plug.Parsers` puts them
+  in `body_params`, and leaves out its file parts. The boundary comes from the `Content-Type`. Once `bodyParser` has
+  run, its `bodyParams` are returned and the body is not parsed again. A streamed body is still not read, so an adapter
+  that streams multipart bodies needs `bodyParser` before those plugs. URL-encoded bodies are read as before.
+
 ## [3.4.0] - 2026-12-11
 
 ### Added

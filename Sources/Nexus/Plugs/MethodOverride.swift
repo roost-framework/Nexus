@@ -14,8 +14,12 @@ import HTTPTypes
 /// </form>
 /// ```
 ///
-/// Place this plug **after** body parsing is available and **before**
-/// the router:
+/// The form field is read from ``Connection/formParams``, so a URL-encoded
+/// form and a multipart one, such as a form with a file input, both work
+/// without ``bodyParser(_:)``. When the adapter streams multipart bodies, put
+/// ``bodyParser(_:)`` first: a streamed body is not read here.
+///
+/// Place this plug **before** the router:
 ///
 /// ```swift
 /// let app = pipeline([
