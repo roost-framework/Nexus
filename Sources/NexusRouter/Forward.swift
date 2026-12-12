@@ -36,9 +36,9 @@ public func forward(_ prefix: String, to router: Router) -> [Route] {
     let handler: Plug = { conn in
         let originalPath = conn.request.path ?? "/"
         let parts = originalPath.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
-        let rest = (parts.first ?? "").split(separator: "/").dropFirst(prefixSegmentCount)
-
         var copy = conn
+        let count = copy.privateData.removeValue(forKey: Route.wildcardPrefixCountKey) as? Int ?? prefixSegmentCount
+        let rest = (parts.first ?? "").split(separator: "/").dropFirst(count)
         copy.request.path = "/" + rest.joined(separator: "/") + (parts.count > 1 ? "?" + parts[1] : "")
 
         let result = try await router.handle(copy)

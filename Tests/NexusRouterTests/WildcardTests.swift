@@ -146,6 +146,24 @@ struct ForwardTests {
         #expect(bodyText(result) == "acme")
     }
 
+    @Test("Scopes contribute their segments to the forward's mount point")
+    func scopedForward() async throws {
+        let catalog = Router {
+            GET("/items") { conn in conn.respond(status: .ok, body: .string(conn.request.path ?? "")) }
+        }
+        let mounted = forward("/catalog", to: catalog)
+        let router = Router {
+            mounted
+            scope("/v1", through: []) { scope("/:tenant") { mounted } }
+        }
+        for path in ["/catalog/items?page=1", "/v1/acme/catalog/items?page=1"] {
+            let response = try await router.handle(makeConnection(path: path))
+            #expect(response.response.status == .ok)
+            #expect(bodyText(response) == "/items?page=1")
+            #expect(response.request.path == path)
+        }
+    }
+
     private func bodyText(_ conn: Connection) -> String? {
         guard case .buffered(let data) = conn.responseBody else { return nil }
         return String(decoding: data, as: UTF8.self)

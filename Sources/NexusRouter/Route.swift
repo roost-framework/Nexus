@@ -124,6 +124,17 @@ public struct Route: Sendable {
         self.handler = handler
     }
 
+    static let wildcardPrefixCountKey = "nexus.router.wildcardPrefixCount"
+
+    func dispatch(_ connection: Connection, params: [String: String]) async throws -> Connection {
+        var matched = params.isEmpty ? connection : connection.mergeParams(params)
+        if pattern.segments.last == .wildcard(nil) {
+            // A forward's prefix includes any scopes added after the route was built.
+            matched.privateData[Self.wildcardPrefixCountKey] = pattern.segments.count - 1
+        }
+        return try await PipelineError.capturing(matched, handler)
+    }
+
     /// Whether this route accepts a request for `requestHost`, lowercased.
     func matches(host requestHost: String?) -> Bool {
         hostAccepts(host, requestHost)

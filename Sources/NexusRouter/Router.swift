@@ -83,10 +83,7 @@ public struct Router: Sendable, ModulePlug {
         for route in routes where route.matches(host: requestHost) {
             if let params = route.pattern.match(requestPath) {
                 if route.method == requestMethod {
-                    let conn = params.isEmpty
-                        ? connection
-                        : connection.mergeParams(params)
-                    return try await PipelineError.capturing(conn, route.handler)
+                    return try await route.dispatch(connection, params: params)
                 } else {
                     allowed.append(route.method)
                 }
@@ -98,10 +95,7 @@ public struct Router: Sendable, ModulePlug {
         if requestMethod == .head {
             for route in routes where route.method == .get && route.matches(host: requestHost) {
                 if let params = route.pattern.match(requestPath) {
-                    let conn = params.isEmpty
-                        ? connection
-                        : connection.mergeParams(params)
-                    var result = try await PipelineError.capturing(conn, route.handler)
+                    var result = try await route.dispatch(connection, params: params)
                     result.responseBody = .empty
                     return result
                 }
