@@ -35,6 +35,14 @@ struct SSETests {
         #expect(formatted.contains("data: line3"))
     }
 
+    @Test(arguments: ["\n", "\r", "\r\n"])
+    func formatsEveryEventStreamLineEnding(separator: String) {
+        let data = ["alpha", "", "beta", ""].joined(separator: separator)
+        let expected = "data: alpha\ndata: \ndata: beta\ndata: \n\n"
+        #expect(SSEEvent(data: data).formatted() == expected)
+        #expect(sseEvent(data: data) == expected)
+    }
+
     @Test("SSEEvent minimal format")
     func minimalFormat() async throws {
         let event = SSEEvent(data: "test")

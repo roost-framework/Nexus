@@ -30,7 +30,7 @@ struct StreamingTransportTests {
 
     @Test(arguments: Backend.allCases)
     func test_sse_slowReader_receivesEventsAndAutomaticEnd(_ backend: Backend) async throws {
-        let events = [SSEEvent(data: "one\ntwo", event: "update", id: "1"), SSEEvent(data: "three", id: "2")]
+        let events = [SSEEvent(data: "one\r\ntwo\rthree", event: "update", id: "1"), SSEEvent(data: "three", id: "2")]
         try await backend.withServer { conn in
             conn.sseEvent { writer in
                 for event in events { try await writer.write(event) }
@@ -42,8 +42,8 @@ struct StreamingTransportTests {
             #expect(response.head?.headers.first(name: "cache-control") == "no-cache, no-transform")
             #expect(response.head?.headers.first(name: "x-accel-buffering") == "no")
             #expect(
-                String(decoding: response.body, as: UTF8.self) == events.map { $0.formatted() }.joined()
-                    + ": heartbeat\n\n")
+                String(decoding: response.body, as: UTF8.self)
+                    == "id: 1\nevent: update\ndata: one\ndata: two\ndata: three\n\nid: 2\ndata: three\n\n: heartbeat\n\n")
             #expect(response.ended)
         }
     }

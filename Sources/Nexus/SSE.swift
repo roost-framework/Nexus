@@ -59,7 +59,8 @@ public struct SSEEvent: Sendable {
         if let retry {
             lines.append("retry: \(retry)")
         }
-        for line in data.split(separator: "\n", omittingEmptySubsequences: false) {
+        let dataLines = data.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }
+        for line in dataLines {
             lines.append("data: \(line)")
         }
         return lines.joined(separator: "\n") + "\n\n"

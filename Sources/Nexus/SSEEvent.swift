@@ -20,18 +20,5 @@ public func sseEvent(
     id: String? = nil,
     retry: Int? = nil
 ) -> String {
-    var lines: [String] = []
-    if let id {
-        lines.append("id: \(id)")
-    }
-    if let event {
-        lines.append("event: \(event)")
-    }
-    if let retry {
-        lines.append("retry: \(retry)")
-    }
-    for line in data.split(separator: "\n", omittingEmptySubsequences: false) {
-        lines.append("data: \(line)")
-    }
-    return lines.joined(separator: "\n") + "\n\n"
+    SSEEvent(data: data, event: event, id: id, retry: retry).formatted()
 }
